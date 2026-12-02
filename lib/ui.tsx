@@ -5,7 +5,7 @@ import {
   Animated, Pressable, StyleProp, StyleSheet, Text, TextInput, TextInputProps,
   TextStyle, View, ViewStyle,
 } from 'react-native';
-import { ease, lift, radius, space, type, useColors, useIsDark } from './theme';
+import { BAR_HEIGHT, ease, lift, radius, space, type, useColors, useIsDark } from './theme';
 
 // iOS on both platforms: filled cards with no border, large radii, one rounded
 // face. Nothing here sets fontWeight — a custom font needs its own family.
@@ -383,7 +383,6 @@ export function TxnItem({ row, symbol, onPress }: {
 }
 
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { BAR_HEIGHT } from './TabBar';
 
 /**
  * The room a scrolling screen keeps free under the floating tab bar.

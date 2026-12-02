@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import type { BottomTabBarProps } from 'expo-router/build/layouts/Tabs';
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Platform, Pressable, StyleSheet, View } from 'react-native';
-import { lift, radius, space, useColors } from './theme';
+import { BAR_HEIGHT, lift, space, useColors } from './theme';
 import { Glass } from './ui';
 
 // A floating capsule, not the bar that comes in the box: it sits off the edges
@@ -15,7 +15,6 @@ const ICONS: Record<string, [keyof typeof Ionicons.glyphMap, keyof typeof Ionico
   settings: ['ellipsis-horizontal', 'ellipsis-horizontal'],
 };
 
-export const BAR_HEIGHT = 62;
 const PAD = 6;
 const PILL = BAR_HEIGHT - PAD * 2;
 

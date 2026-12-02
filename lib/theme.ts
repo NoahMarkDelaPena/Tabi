@@ -83,6 +83,10 @@ export const type = {
   button: { fontFamily: font.bold, fontSize: 17, letterSpacing: -0.3 } as TextStyle,
 };
 
+/** The floating tab bar capsule. Lives here so ui and TabBar do not import
+ *  each other. */
+export const BAR_HEIGHT = 62;
+
 /** iOS radii: big on cards, medium on controls. */
 export const radius = { sm: 8, md: 12, lg: 14, xl: 20, xxl: 28, pill: 999 };
 export const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 34 };
