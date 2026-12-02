@@ -707,4 +707,58 @@ assert.equal(isAway(), false, 'and it does release');
 
 resetAway();
 
-console.log('ok — all checks passed (money, backup, SQL, repeating, transfers, upgrade, calendar, breakdown, projection, rollover, undo, receipts, lock)');
+
+// --- shortcuts and today ----------------------------------------------------
+import { commonAmounts, daySpend } from './db.ts';
+
+const habit = makeDb();
+migrate(habit);
+const log = (cat: string | null, minor: number, date: string, kind: 'expense' | 'income' = 'expense') =>
+  saveTxn(habit, {
+    id: uuid(), account_id: 'seed-cash', category_id: cat,
+    amount_minor: minor, kind, date, note: '',
+  });
+
+// A fare you pay twice a day, a lunch you buy often, and a one-off.
+log('seed-transport', 1300, '2026-12-01');
+log('seed-transport', 1300, '2026-12-01');
+log('seed-transport', 1300, '2026-12-02');
+log('seed-transport', 2500, '2026-12-03');
+log('seed-transport', 2500, '2026-12-04');
+log('seed-transport', 9900, '2026-12-05'); // only once
+log('seed-food', 8000, '2026-12-05');
+
+const fares = commonAmounts(habit, 'expense', 'seed-transport');
+assert.deepEqual(fares, [1300, 2500], 'the repeats, most used first');
+assert.ok(!fares.includes(9900), 'a one-off is noise, not a shortcut');
+assert.deepEqual(commonAmounts(habit, 'expense', 'seed-food'), [], 'one record is not a habit');
+assert.deepEqual(commonAmounts(habit, 'expense', null), [], 'no category, no shortcuts');
+assert.deepEqual(commonAmounts(habit, 'income', 'seed-transport'), [], 'the other kind is separate');
+assert.equal(commonAmounts(habit, 'expense', 'seed-transport', 1).length, 1, 'the limit holds');
+
+// What today cost.
+assert.equal(daySpend(habit, '2026-12-01'), 2600, 'two fares on the first');
+assert.equal(daySpend(habit, '2026-12-05'), 17900, 'everything that day');
+assert.equal(daySpend(habit, '2026-12-31'), 0, 'a day with nothing on it');
+
+// Income and transfers are not spending.
+log(null, 500000, '2026-12-06', 'income');
+assert.equal(daySpend(habit, '2026-12-06'), 0, 'income is not spending');
+saveAccount(habit, { name: 'Bank', type: 'bank', opening_minor: 0 });
+saveTransfer(habit, {
+  from_id: 'seed-cash', to_id: listAccounts(habit).find((a) => a.name === 'Bank')!.id,
+  amount_minor: 300000, date: '2026-12-06', note: '',
+});
+assert.equal(daySpend(habit, '2026-12-06'), 0, 'and neither is a transfer');
+
+// A deleted record stops counting, both ways.
+const undone = uuid();
+saveTxn(habit, {
+  id: undone, account_id: 'seed-cash', category_id: 'seed-food',
+  amount_minor: 4444, kind: 'expense', date: '2026-12-07', note: '',
+});
+assert.equal(daySpend(habit, '2026-12-07'), 4444);
+softDelete(habit, 'txns', undone);
+assert.equal(daySpend(habit, '2026-12-07'), 0, 'a deleted record costs nothing');
+
+console.log('ok — all checks passed (money, backup, SQL, repeating, transfers, upgrade, calendar, breakdown, projection, rollover, undo, receipts, lock, shortcuts)');

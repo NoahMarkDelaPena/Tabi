@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import Toast, { BaseToastProps } from 'react-native-toast-message';
+import { failed, warned, worked } from './haptics';
 import { ease, lift, radius, space, type, useColors } from './theme';
 
 // Alert.alert draws a Material dialog on Android and an iOS one on iOS, and a
@@ -166,6 +167,7 @@ export const toastConfig = {
  * because somebody has to read it and decide.
  */
 export function toast(text1: string, text2?: string, kind: Kind = 'done', action?: ToastAction) {
+  (kind === 'done' ? worked : kind === 'warn' ? warned : failed)();
   Toast.show({
     type: kind, text1, text2,
     props: { action },

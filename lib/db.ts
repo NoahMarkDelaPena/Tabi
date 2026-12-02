@@ -179,6 +179,41 @@ export function saveAccount(db: SQLiteDatabase, a: {
 }
 
 /**
+ * The amounts you log again and again for a category. Jeepney fare is always
+ * the same number, and typing it fifty times a month is the friction that
+ * kills a budget app.
+ *
+ * ponytail: only amounts used more than once. A one-off is noise, and a row
+ * of noise is worse than an empty row.
+ */
+export function commonAmounts(
+  db: SQLiteDatabase, kind: Kind, categoryId: string | null, limit = 4,
+): number[] {
+  if (!categoryId) return [];
+  return db.getAllSync<{ amount_minor: number }>(
+    `SELECT amount_minor, COUNT(*) AS used
+     FROM txns
+     WHERE deleted = 0 AND transfer_group IS NULL AND kind = ? AND category_id = ?
+     GROUP BY amount_minor
+     HAVING used > 1
+     ORDER BY used DESC, MAX(date) DESC
+     LIMIT ?`,
+    [kind, categoryId, limit],
+  ).map((r) => r.amount_minor);
+}
+
+/** What one day cost. Transfers moved money, so they are not in it. */
+export function daySpend(db: SQLiteDatabase, date: string): number {
+  const row = db.getFirstSync<{ total: number }>(
+    `SELECT COALESCE(SUM(amount_minor), 0) AS total
+     FROM txns
+     WHERE deleted = 0 AND transfer_group IS NULL AND kind = 'expense' AND date = ?`,
+    [date],
+  );
+  return row?.total ?? 0;
+}
+
+/**
  * The category you gave this shop last time. A receipt knows the name of the
  * shop, and you have almost certainly logged it before.
  */

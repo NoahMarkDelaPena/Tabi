@@ -5,6 +5,7 @@ import {
   Animated, PanResponder, Pressable, StyleProp, StyleSheet, Switch, Text,
   TextInput, TextInputProps, TextStyle, View, ViewStyle,
 } from 'react-native';
+import { pressed, tapped } from './haptics';
 import { BAR_HEIGHT, ease, lift, radius, space, type, useColors, useIsDark } from './theme';
 
 // iOS on both platforms: filled cards with no border, large radii, one rounded
@@ -225,7 +226,7 @@ export function Chip({ label, on, onPress, icon, style }: {
   const press = usePressScale(0.95);
   return (
     <AnimatedPressable
-      onPress={onPress}
+      onPress={() => { tapped(); onPress(); }}
       onPressIn={press.onPressIn}
       onPressOut={press.onPressOut}
       style={[{
@@ -348,8 +349,8 @@ export function Empty({ icon, title, hint }: {
 import type { TxnRow } from './db';
 import { formatDate, formatMoney } from './money';
 
-export function TxnItem({ row, symbol, onPress }: {
-  row: TxnRow; symbol: string; onPress?: () => void;
+export function TxnItem({ row, symbol, onPress, onLongPress }: {
+  row: TxnRow; symbol: string; onPress?: () => void; onLongPress?: () => void;
 }) {
   const c = useColors();
   const income = row.kind === 'income';
@@ -358,9 +359,10 @@ export function TxnItem({ row, symbol, onPress }: {
   return (
     <Pressable
       onPress={onPress}
-      style={({ pressed }) => ({
+      onLongPress={onLongPress ? () => { pressed(); onLongPress(); } : undefined}
+      style={({ pressed: down }) => ({
         flexDirection: 'row', alignItems: 'center', gap: space.md,
-        paddingVertical: 11, opacity: pressed ? 0.55 : 1,
+        paddingVertical: 11, opacity: down ? 0.55 : 1,
       })}
     >
       <CategoryIcon name={transfer ? 'swap-horizontal' : row.icon} />
@@ -442,7 +444,7 @@ export function SwipeRow({ children, onDelete, label = 'Delete' }: {
         alignItems: 'center', justifyContent: 'center',
       }}>
         <Pressable
-          onPress={() => { settle(0); onDelete(); }}
+          onPress={() => { pressed(); settle(0); onDelete(); }}
           style={({ pressed }) => ({
             paddingHorizontal: space.md, paddingVertical: space.sm,
             borderRadius: radius.md, backgroundColor: c.destructive,

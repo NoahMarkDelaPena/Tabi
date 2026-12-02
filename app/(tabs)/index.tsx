@@ -3,7 +3,7 @@ import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { getMeta, listBudgets, listTxns, monthTotals } from '@/lib/db';
+import { daySpend, getMeta, listBudgets, listTxns, monthTotals } from '@/lib/db';
 import { useQuery } from '@/lib/useQuery';
 import { Wordmark } from '@/lib/Logo';
 import { formatMoney, formatMonth, monthOf, project, shiftMonth, todayIso } from '@/lib/money';
@@ -40,6 +40,7 @@ export default function Home() {
   const forecast = thisMonth && expense > 0 && dayOfMonth >= 3
     ? project(month, today, income, expense)
     : null;
+  const spentToday = useQuery((db) => daySpend(db, today), [today, month]) ?? 0;
 
   return (
     <View style={{ flex: 1, backgroundColor: c.background }}>
@@ -67,6 +68,14 @@ export default function Home() {
             <NumberFlow value={formatMoney(expense, symbol)} size={48} />
             <Text style={[type.title, { color: c.subtleFg, marginBottom: 10 }]}>/m</Text>
           </View>
+
+          {/* The tightest loop there is: what today has cost, against the pace. */}
+          {thisMonth && (
+            <Meta style={{ color: c.subtleFg, marginTop: space.xs }}>
+              {spentToday > 0 ? `${formatMoney(spentToday, symbol)} today` : 'Nothing today'}
+              {forecast ? ` · ${formatMoney(forecast.per_day_minor, symbol)} a day on average` : ''}
+            </Meta>
+          )}
 
           <Pressable
             onPress={() => router.push('/report')}
@@ -168,7 +177,12 @@ export default function Home() {
               recent.map((t, i) => (
                 <View key={t.id}>
                   {i > 0 && <Divider inset={52} />}
-                  <TxnItem row={t} symbol={symbol} onPress={() => router.push(`/txn?id=${t.id}`)} />
+                  <TxnItem
+                    row={t}
+                    symbol={symbol}
+                    onPress={() => router.push(`/txn?id=${t.id}`)}
+                    onLongPress={t.transfer_group ? undefined : () => router.push(`/txn?copy=${t.id}`)}
+                  />
                 </View>
               ))
             )}

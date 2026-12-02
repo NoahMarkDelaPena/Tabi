@@ -163,7 +163,12 @@ export default function Records() {
                 <SwipeRow onDelete={() => remove(item)}>
                   <View style={{ paddingHorizontal: space.lg }}>
                     {!first && <Divider inset={52} />}
-                    <TxnItem row={item} symbol={symbol} onPress={() => router.push(`/txn?id=${item.id}`)} />
+                    <TxnItem
+                      row={item}
+                      symbol={symbol}
+                      onPress={() => router.push(`/txn?id=${item.id}`)}
+                      onLongPress={item.transfer_group ? undefined : () => router.push(`/txn?copy=${item.id}`)}
+                    />
                   </View>
                 </SwipeRow>
               </Card>

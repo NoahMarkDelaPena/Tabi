@@ -224,6 +224,17 @@ Every delete offers Undo in the toast for five seconds. A delete has always
 been a flag on a row that stays, so undo is that flag back — records,
 transfers (both halves), categories and accounts.
 
+## Logging without typing
+
+Most of what you log, you have logged before.
+
+- **Amount shortcuts.** Pick a category and Tabi offers the amounts you use
+  for it, most used first. Only amounts used more than once: a one-off is
+  noise, and a row of noise is worse than an empty row.
+- **Add again.** Hold a record on Home or Records to open a new one filled in
+  from it, dated today. Transfers are left out — they have two halves.
+- **Spent today** sits under the total on Home, next to your daily average.
+
 ## Scanning a receipt
 
 On the add screen, **Scan a receipt**. Tabi reads the total, the date and the

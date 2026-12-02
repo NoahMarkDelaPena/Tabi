@@ -4,7 +4,8 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import {
-  deleteTransfer, getMeta, getTransfer, getTxn, guessCategory, lastUsedCategory, listAccounts,
+  commonAmounts, deleteTransfer, getMeta, getTransfer, getTxn, guessCategory,
+  lastUsedCategory, listAccounts,
   listCategories, saveTransfer, saveTxn, softDelete, undelete, undeleteTransfer,
   uuid, type Kind,
 } from '@/lib/db';
@@ -12,7 +13,7 @@ import { useQuery } from '@/lib/useQuery';
 import { DatePicker } from '@/lib/Calendar';
 import { scanReceipt } from '@/lib/scan';
 import { confirm, toast } from '@/lib/feedback';
-import { formatDate, parseAmount, toInput, todayIso } from '@/lib/money';
+import { formatDate, formatMoney, parseAmount, toInput, todayIso } from '@/lib/money';
 import { radius, space, type, useColors } from '@/lib/theme';
 import { Button, CategoryIcon, Chip, Enter, Input, Label, Meta, SectionTitle, Segmented } from '@/lib/ui';
 
@@ -22,7 +23,8 @@ export default function TxnScreen() {
   const c = useColors();
   const db = useSQLiteContext();
   const router = useRouter();
-  const { id } = useLocalSearchParams<{ id?: string }>();
+  // 'copy' prefills a new record from an old one: you buy the same things.
+  const { id, copy } = useLocalSearchParams<{ id?: string; copy?: string }>();
 
   const [mode, setMode] = useState<Mode>('expense');
   const [amount, setAmount] = useState('');
@@ -39,13 +41,19 @@ export default function TxnScreen() {
   const symbol = useQuery((db) => getMeta(db, 'currency', '₱')) ?? '₱';
   const accounts = useQuery((db) => listAccounts(db)) ?? [];
   const categories = useQuery((db) => listCategories(db, kind), [kind]) ?? [];
-  const existing = useQuery((db) => (id ? getTxn(db, id) : null), [id]);
+  const source = id ?? copy;
+  const existing = useQuery((db) => (source ? getTxn(db, source) : null), [source]);
+  const shortcuts = useQuery(
+    (db) => commonAmounts(db, kind, categoryId),
+    [kind, categoryId],
+  ) ?? [];
 
   // Fill the form one time, when an existing record arrives.
   useEffect(() => {
     if (!existing) return;
     setAmount(toInput(existing.amount_minor));
-    setDate(existing.date);
+    // A copy is a new record today, not a trip back to the original date.
+    setDate(copy ? todayIso() : existing.date);
     setNote(existing.note);
     if (existing.transfer_group) {
       const both = getTransfer(db, existing.transfer_group);
@@ -200,7 +208,9 @@ export default function TxnScreen() {
         <Pressable onPress={() => router.back()} hitSlop={12}>
           <Text style={[type.strong, { color: c.mutedFg }]}>Cancel</Text>
         </Pressable>
-        <Meta style={{ color: c.subtleFg }}>{id ? 'Edit record' : 'New record'}</Meta>
+        <Meta style={{ color: c.subtleFg }}>
+          {id ? 'Edit record' : copy ? 'Again' : 'New record'}
+        </Meta>
         <Pressable onPress={remove} hitSlop={12} disabled={!id}>
           <Ionicons name="trash-outline" size={20} color={id ? c.destructive : 'transparent'} />
         </Pressable>
@@ -241,6 +251,20 @@ export default function TxnScreen() {
             ...(accounts.length > 1 ? [{ value: 'transfer' as Mode, label: 'Transfer' }] : []),
           ]}
         />
+
+        {/* The amounts you log again and again for this category. */}
+        {!transfer && shortcuts.length > 0 && (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, justifyContent: 'center' }}>
+            {shortcuts.map((minor) => (
+              <Chip
+                key={minor}
+                label={formatMoney(minor, symbol)}
+                on={parseAmount(amount) === minor}
+                onPress={() => setAmount(toInput(minor))}
+              />
+            ))}
+          </View>
+        )}
 
         {!transfer && (
           <Pressable
