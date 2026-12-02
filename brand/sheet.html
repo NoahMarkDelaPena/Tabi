@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tabi — brand</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --ink: #000000; --paper: #FFFFFF; --muted: #6E6E73; --subtle: #A1A1A6;
+    --ring: rgba(0,0,0,0.07);
+    --lift: 0 1px 2px #00000008, 0 10px 28px -16px #00000024;
+    --gutter: clamp(20px, 5vw, 40px);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font-family: Nunito, ui-rounded, system-ui, sans-serif;
+    font-size: 15px; line-height: 1.55; letter-spacing: -0.01em;
+    padding: var(--gutter); max-width: 920px; margin-inline: auto;
+  }
+  .meta { font-family: "Nunito, sans-serif; font-size: 11.5px; color: var(--muted); }
+  .caps { text-transform: uppercase; letter-spacing: 0.1em; color: var(--subtle); }
+  em { font-weight: 800; }
+  h2 { font-size: 16px; font-weight: 500; letter-spacing: -0.01em; margin: 56px 0 14px; }
+  p { color: var(--muted); max-width: 58ch; margin: 0 0 14px; }
+  .card { border: 1px solid var(--ring); border-radius: 12px; box-shadow: var(--lift); background: var(--paper); padding: 24px; }
+  .grid { display: grid; gap: 14px; }
+  .g3 { grid-template-columns: repeat(3, 1fr); }
+  .g4 { grid-template-columns: repeat(4, 1fr); }
+  .foot { border-top: 1px solid var(--ring); margin-top: 18px; padding-top: 12px; }
+  .bars { display: flex; align-items: stretch; }
+  .bars i { display: block; background: currentColor; border-radius: 2px; }
+  .swatch { height: 56px; border-radius: 8px; border: 1px solid var(--ring); }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  td, th { text-align: left; padding: 9px 0; border-bottom: 1px solid var(--ring); vertical-align: top; }
+  th { font-weight: 500; }
+  td.k { color: var(--muted); width: 38%; }
+  .icon { width: 108px; height: 108px; border-radius: 24px; background: var(--ink); color: var(--paper); display: grid; place-items: center; }
+</style>
+</head>
+<body>
+
+<header style="display:flex;align-items:center;justify-content:space-between">
+  <div style="display:flex;align-items:center;gap:9px">
+    <span class="bars" style="height:18px" data-mark></span>
+    <span style="font-weight:500;font-size:21px;letter-spacing:-0.045em">tabi</span>
+  </div>
+  <span class="meta">brand · v1</span>
+</header>
+
+<p style="margin-top:40px;font-size:16px;color:var(--ink);max-width:48ch">
+  <strong style="font-weight:500">tabi</strong> is Tagalog for <em>beside</em>.
+  <strong style="font-weight:500">itabi</strong> is <em>to set aside</em> — which is
+  what you do with money you do not spend.
+</p>
+<p style="font-size:28px;color:var(--ink);letter-spacing:-0.03em;margin:28px 0 0">
+  Set it <em style="font-size:1.05em">aside</em>.
+</p>
+
+<h2>The mark</h2>
+<p>Four rules. Each is narrower than the one before it, and the last is a hairline:
+money going out, down to the part you keep.</p>
+<div class="grid g3">
+  <div class="card"><div class="bars" style="height:86px;justify-content:center" data-mark></div>
+    <div class="foot meta">ink on paper</div></div>
+  <div class="card" style="background:var(--ink);color:var(--paper);border-color:transparent">
+    <div class="bars" style="height:86px;justify-content:center" data-mark></div>
+    <div class="foot meta" style="border-color:rgba(255,255,255,.12);color:#8f8f8f">paper on ink</div></div>
+  <div class="card"><div style="display:grid;place-items:center;height:86px"><div class="icon">
+    <span class="bars" style="height:58px" data-mark></span></div></div>
+    <div class="foot meta">app icon</div></div>
+</div>
+
+<h2>It holds at any size</h2>
+<div class="card" style="display:flex;align-items:flex-end;gap:38px">
+  <span class="bars" style="height:60px" data-mark></span>
+  <span class="bars" style="height:36px" data-mark></span>
+  <span class="bars" style="height:22px" data-mark></span>
+  <span class="bars" style="height:14px" data-mark></span>
+  <span class="bars" style="height:12px" data-mark></span>
+  <span class="meta" style="margin-left:auto">60 · 36 · 22 · 14 · 12px — 12 is the floor</span>
+</div>
+
+<h2>Geometry</h2>
+<div class="card">
+  <table>
+    <tr><td class="k">Box</td><td>100 × 100</td></tr>
+    <tr><td class="k">Rule widths</td><td>17, 11, 6, 2.5</td></tr>
+    <tr><td class="k">Gap</td><td>7, the same between every rule</td></tr>
+    <tr><td class="k">Height</td><td>60, from y 20 to y 80</td></tr>
+    <tr><td class="k">Corner</td><td>min(width / 2, 2)</td></tr>
+    <tr><td class="k">Clear space</td><td>60 units on every side</td></tr>
+  </table>
+  <div class="foot meta">one source: brand/build.mjs · npm run brand</div>
+</div>
+
+<h2>Colour</h2>
+<p>Tabi has no brand colour, and that is the decision. The only colours carry
+meaning: green is income, red went over, yellow is nearly gone.</p>
+<div class="grid g4">
+  <div><div class="swatch" style="background:#0A0A0A"></div><div class="meta" style="margin-top:7px">ink · #0A0A0A</div></div>
+  <div><div class="swatch" style="background:#FFFFFF"></div><div class="meta" style="margin-top:7px">paper · #FFFFFF</div></div>
+  <div><div class="swatch" style="background:#737373"></div><div class="meta" style="margin-top:7px">muted · #737373</div></div>
+  <div><div class="swatch" style="background:#A3A3A3"></div><div class="meta" style="margin-top:7px">subtle · #A3A3A3</div></div>
+</div>
+<div class="grid g4" style="margin-top:14px">
+  <div><div class="swatch" style="background:#047857"></div><div class="meta" style="margin-top:7px">income · #047857</div></div>
+  <div><div class="swatch" style="background:#B91C1C"></div><div class="meta" style="margin-top:7px">over · #B91C1C</div></div>
+  <div><div class="swatch" style="background:#A16207"></div><div class="meta" style="margin-top:7px">nearly · #A16207</div></div>
+  <div><div class="swatch" style="background:rgba(0,0,0,0.07)"></div><div class="meta" style="margin-top:7px">hairline · 7% ink</div></div>
+</div>
+
+<h2>Type</h2>
+<div class="card">
+  <div style="font-size:16px;font-weight:500">Nunito ExtraBold · 16px — a heading is this small</div>
+  <div style="color:var(--muted);margin-top:9px">Nunito Regular · 15px — everything you read</div>
+  <div class="meta" style="margin-top:9px">NUNITO SEMIBOLD · 11.5px — every number, date and count</div>
+  <div style="font-family:Nunito, sans-serif;font-weight:500;font-size:34px;letter-spacing:-0.04em;margin-top:14px">₱12,340.00</div>
+  <div style="margin-top:14px">Every peso, <em>where it went</em>.</div>
+  <div class="foot meta">Nunito · 400 / 600 / 700 / 800</div>
+</div>
+
+<h2>Voice</h2>
+<div class="card">
+  <table>
+    <tr><th>Say this</th><th>Not this</th></tr>
+    <tr><td>Set it aside.</td><td class="k">Take control of your finances!</td></tr>
+    <tr><td>All of this stays on this phone.</td><td class="k">Bank-level security</td></tr>
+    <tr><td>Nothing yet.</td><td class="k">Oops! Looks like it's empty here 🙈</td></tr>
+    <tr><td>never exported</td><td class="k">⚠️ You haven't backed up!</td></tr>
+  </table>
+</div>
+
+<p class="meta" style="margin:56px 0 0;text-align:center">tabi · offline, on this phone</p>
+
+<script>
+  // One source for the mark, same numbers as brand/build.mjs.
+  const WIDTHS = [17, 11, 6, 2.5], GAP = 7, BOX = 60;
+  for (const el of document.querySelectorAll('[data-mark]')) {
+    const h = parseFloat(getComputedStyle(el).height) || 60;
+    const u = h / BOX;
+    el.innerHTML = WIDTHS.map((w, i) =>
+      `<i style="width:${w * u}px;margin-left:${i ? GAP * u : 0}px;border-radius:${Math.min(w / 2, 2) * u}px"></i>`
+    ).join('');
+  }
+</script>
+</body>
+</html>

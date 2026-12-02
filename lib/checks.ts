@@ -1,0 +1,390 @@
+// The one runnable check. No test framework: `npm test` runs this with node.
+import assert from 'node:assert/strict';
+import { parseAmount, formatMoney, shiftMonth, todayIso, monthOf, formatDate } from './money.ts';
+import { parseBackup, pickNewer, toCsv, buildBackup, countRows, backupFilename } from './backup.ts';
+
+// --- money ------------------------------------------------------------------
+assert.equal(parseAmount('12'), 1200);
+assert.equal(parseAmount('12.5'), 1250);
+assert.equal(parseAmount('1,234.56'), 123456);
+assert.equal(parseAmount('0.1'), 10);
+assert.equal(parseAmount('19.99'), 1999, 'no float drift');
+assert.equal(parseAmount(''), null);
+assert.equal(parseAmount('0'), null, 'zero is not an amount');
+assert.equal(parseAmount('-5'), null, 'the kind decides the sign, not a minus');
+assert.equal(parseAmount('abc'), null);
+assert.equal(parseAmount('1.2.3'), null);
+
+assert.equal(formatMoney(123456), '₱1,234.56');
+assert.equal(formatMoney(0), '₱0.00');
+assert.equal(formatMoney(-50), '−₱0.50', 'a real minus, not a hyphen');
+assert.equal(formatMoney(100000000), '₱1,000,000.00');
+
+assert.equal(shiftMonth('2026-12', 1), '2027-01');
+assert.equal(shiftMonth('2026-01', -1), '2025-12');
+assert.equal(shiftMonth('2026-06', 0), '2026-06');
+assert.equal(monthOf('2026-12-01'), '2026-12');
+assert.equal(formatDate('2026-12-01'), '1 Dec 2026');
+// Local date, not UTC: a late-evening entry must not jump to the next day.
+assert.equal(todayIso(new Date(2026, 11, 1, 23, 30)), '2026-12-01');
+
+// --- backup -----------------------------------------------------------------
+const rows = {
+  accounts: [{ id: 'a1', name: 'Cash', type: 'cash', opening_minor: 0, updated_at: 10, deleted: 0 }],
+  categories: [{ id: 'c1', name: 'Food', icon: 'fast-food', kind: 'expense', updated_at: 10, deleted: 0 }],
+  txns: [{ id: 't1', account_id: 'a1', category_id: 'c1', amount_minor: 2500, kind: 'expense', date: '2026-12-01', note: 'lunch', updated_at: 10, deleted: 0 }],
+  budgets: [],
+  recurring: [],
+};
+const file = JSON.stringify(buildBackup(rows));
+const parsed = parseBackup(file);
+if (!parsed.ok) throw new Error(`a file we wrote must read back: ${parsed.error}`);
+assert.equal(countRows(parsed.backup), 3);
+assert.match(backupFilename(new Date(2026, 11, 1)), /^tabi-2026-12-01\.json$/);
+
+assert.equal(parseBackup('not json').ok, false);
+assert.equal(parseBackup('{"app":"other","schema":1,"data":{}}').ok, false);
+assert.equal(parseBackup('{"app":"tabi","schema":99,"data":{}}').ok, false, 'refuse a newer file');
+assert.equal(parseBackup('{"app":"tabi","schema":1,"data":{"txns":[{"id":"x"}]}}').ok, false, 'row needs updated_at');
+const partial = parseBackup('{"app":"tabi","schema":1,"data":{}}');
+if (!partial.ok) throw new Error('a file with no tables must still parse');
+assert.equal(partial.backup.data.txns.length, 0, 'missing tables become empty');
+
+// Newest wins. This makes a repeated import safe.
+assert.equal(pickNewer({ updated_at: 5 }, { updated_at: 9 }).updated_at, 9);
+assert.equal(pickNewer({ updated_at: 9 }, { updated_at: 5 }).updated_at, 9);
+assert.equal(pickNewer(undefined, { updated_at: 1 }).updated_at, 1);
+
+// --- csv --------------------------------------------------------------------
+const csv = toCsv([{ date: '2026-12-01', kind: 'expense', amount_minor: 2500, category_name: 'Food', account_name: 'Cash', note: 'rice, egg' }]);
+assert.equal(csv.split('\n')[1], '2026-12-01,expense,Food,Cash,25.00,"rice, egg"');
+assert.equal(toCsv([{ date: '2026-12-01', kind: 'expense', amount_minor: 100, note: 'say "hi"' }]).split('\n')[1],
+  '2026-12-01,expense,,,1.00,"say ""hi"""');
+
+// --- the real SQL -----------------------------------------------------------
+// node:sqlite runs the same statements the phone runs, so a broken migration
+// or a broken upsert fails here and not on the first launch.
+import { DatabaseSync } from 'node:sqlite';
+import type { SQLiteDatabase } from 'expo-sqlite';
+import {
+  budgetId, listBudgets, listTxns, migrate, monthTotals, readAll, saveTxn,
+  setBudget, softDelete, upsertAll, uuid,
+} from './db.ts';
+
+function makeDb(): SQLiteDatabase {
+  const raw = new DatabaseSync(':memory:');
+  return {
+    execSync: (sql: string) => raw.exec(sql),
+    runSync: (sql: string, params: any[] = []) => raw.prepare(sql).run(...params),
+    getAllSync: (sql: string, params: any[] = []) => raw.prepare(sql).all(...params),
+    getFirstSync: (sql: string, params: any[] = []) => raw.prepare(sql).get(...params) ?? null,
+    withTransactionSync: (fn: () => void) => {
+      raw.exec('BEGIN');
+      try { fn(); raw.exec('COMMIT'); } catch (e) { raw.exec('ROLLBACK'); throw e; }
+    },
+  } as unknown as SQLiteDatabase;
+}
+
+const db = makeDb();
+migrate(db);
+migrate(db); // a second run must change nothing
+
+const accounts = db.getAllSync<{ id: string }>('SELECT id FROM accounts');
+const cats = db.getAllSync<{ id: string; name: string }>(`SELECT id, name FROM categories WHERE kind = 'expense'`);
+assert.equal(accounts.length, 1, 'migrate must not seed twice');
+assert.equal(cats.length, 8);
+const acc = accounts[0].id;
+const food = cats.find((c) => c.name === 'Food')!.id;
+
+// A write, then an edit of the same record.
+const t1 = uuid();
+saveTxn(db, { id: t1, account_id: acc, category_id: food, amount_minor: 2500, kind: 'expense', date: '2026-12-02', note: 'lunch' });
+saveTxn(db, { id: t1, account_id: acc, category_id: food, amount_minor: 3000, kind: 'expense', date: '2026-12-02', note: 'lunch + drink' });
+assert.equal(listTxns(db, {}).length, 1, 'an edit must not make a second row');
+assert.equal(listTxns(db, {})[0].amount_minor, 3000);
+assert.equal(listTxns(db, {})[0].category_name, 'Food', 'the join must find the category');
+
+saveTxn(db, { id: uuid(), account_id: acc, category_id: null, amount_minor: 100000, kind: 'income', date: '2026-12-01', note: 'salary' });
+// node:sqlite hands back null-prototype rows, so compare the fields.
+assert.equal(monthTotals(db, '2026-12').expense, 3000);
+assert.equal(monthTotals(db, '2026-12').income, 100000);
+assert.equal(monthTotals(db, '2026-11').expense, 0);
+assert.equal(listTxns(db, { month: '2026-11' }).length, 0, 'the month filter must work');
+assert.equal(listTxns(db, { search: 'drink' }).length, 1, 'the search must reach the note');
+assert.equal(listTxns(db, { kind: 'income' }).length, 1);
+
+// Budgets: one row for one category and one month, however many times it is set.
+setBudget(db, food, '2026-12', 500000);
+setBudget(db, food, '2026-12', 400000);
+assert.equal(db.getAllSync('SELECT id FROM budgets').length, 1, 'one budget per category per month');
+assert.equal(budgetId(food, '2026-12'), `${food}|2026-12`);
+const foodBudget = listBudgets(db, '2026-12').find((b) => b.category_id === food)!;
+assert.equal(foodBudget.amount_minor, 400000);
+assert.equal(foodBudget.spent_minor, 3000, 'spent must count only this category and this month');
+
+// A soft delete hides the row but keeps it for the backup file.
+const t2 = uuid();
+saveTxn(db, { id: t2, account_id: acc, category_id: food, amount_minor: 999, kind: 'expense', date: '2026-12-03', note: 'wrong' });
+softDelete(db, 'txns', t2);
+assert.equal(listTxns(db, {}).length, 2, 'a deleted record must not show');
+assert.equal(db.getAllSync('SELECT id FROM txns').length, 3, 'but the row must stay for the backup');
+
+// --- the new phone ----------------------------------------------------------
+const phone2 = makeDb();
+migrate(phone2);
+const fileText = JSON.stringify(buildBackup(readAll(db)));
+const read = parseBackup(fileText);
+if (!read.ok) throw new Error(read.error);
+
+upsertAll(phone2, read.backup.data);
+const after = listTxns(phone2, {});
+assert.equal(after.length, 2, 'the new phone must show the same records');
+assert.equal(after[0].category_name, 'Food', 'categories must come across too');
+assert.equal(monthTotals(phone2, '2026-12').expense, 3000);
+assert.equal(listBudgets(phone2, '2026-12').find((b) => b.category_id === food)!.amount_minor, 400000);
+
+// Import the same file again: nothing may double.
+upsertAll(phone2, read.backup.data);
+assert.equal(listTxns(phone2, {}).length, 2, 'a repeated import must not duplicate');
+assert.equal(phone2.getAllSync('SELECT id FROM accounts').length, 1, 'and must not add a second Cash account');
+
+// An older file must not overwrite a newer record.
+saveTxn(phone2, { id: t1, account_id: acc, category_id: food, amount_minor: 7777, kind: 'expense', date: '2026-12-02', note: 'edited on the new phone' });
+upsertAll(phone2, read.backup.data);
+assert.equal(listTxns(phone2, {})[0].amount_minor, 7777, 'the newest record wins');
+
+
+// A fresh install must not grow a second seed set when a backup arrives.
+assert.equal(phone2.getAllSync('SELECT id FROM categories').length, 10, 'seed categories must not double');
+
+// --- repeating records ------------------------------------------------------
+import { dueDates, describeRule, lastDayOfMonth, nextDay } from './recurring.ts';
+import { getTxn, listRules, runRecurring, saveRule } from './db.ts';
+
+assert.equal(lastDayOfMonth(2026, 2), 28);
+assert.equal(lastDayOfMonth(2028, 2), 29, 'a leap year has 29 days in February');
+assert.equal(nextDay('2026-12-31'), '2027-01-01');
+
+const monthly = { every: 'month' as const, day: 31, start_date: '2026-01-01', last_run: null };
+assert.deepEqual(dueDates(monthly, '2026-03-31'), ['2026-01-31', '2026-02-28', '2026-03-31'],
+  'day 31 must move to the last day of a short month');
+assert.deepEqual(dueDates({ ...monthly, last_run: '2026-02-28' }, '2026-03-31'), ['2026-03-31'],
+  'last_run must stop a repeat');
+assert.deepEqual(dueDates({ ...monthly, last_run: '2026-03-31' }, '2026-03-31'), [],
+  'nothing is due twice on the same day');
+assert.deepEqual(dueDates({ ...monthly, start_date: '2027-01-01' }, '2026-03-31'), [],
+  'a rule that starts later owes nothing');
+assert.deepEqual(dueDates({ every: 'month', day: 1, start_date: '2026-01-15', last_run: null }, '2026-03-02'),
+  ['2026-02-01', '2026-03-01'], 'a day already gone in the first month is skipped');
+
+const weekly = dueDates({ every: 'week', day: 1, start_date: '2026-12-01', last_run: null }, '2026-12-29');
+assert.ok(weekly.length >= 4, 'a month holds four or five of one weekday');
+for (const d of weekly) {
+  assert.equal(new Date(`${d}T00:00:00`).getDay(), 1, 'every date must be a Monday');
+}
+assert.equal(nextDay(weekly[0]), nextDay(weekly[0]));
+assert.equal(new Date(`${weekly[1]}T00:00:00`).getTime() - new Date(`${weekly[0]}T00:00:00`).getTime(),
+  7 * 24 * 3600 * 1000, 'weekly dates are seven days apart');
+
+assert.equal(dueDates({ every: 'day', day: 0, start_date: '2026-12-01', last_run: null }, '2026-12-10').length, 10);
+assert.equal(dueDates({ every: 'day', day: 0, start_date: '2020-01-01', last_run: null }, '2026-12-10').length, 120,
+  'the cap holds back a very old rule');
+
+assert.equal(describeRule(monthly), 'Every month on day 31');
+assert.equal(describeRule({ ...monthly, every: 'week', day: 1 }), 'Every Mon');
+
+// The generator against the real database.
+const phone3 = makeDb();
+migrate(phone3);
+assert.equal(phone3.getFirstSync<{ user_version: number }>('PRAGMA user_version')!.user_version, 3);
+
+const rentId = uuid();
+saveRule(phone3, {
+  id: rentId, account_id: 'seed-cash', category_id: 'seed-home', amount_minor: 1500000,
+  kind: 'expense', note: 'Rent', every: 'month', day: 1, start_date: '2026-10-01',
+});
+assert.equal(runRecurring(phone3, '2026-12-15'), 3, 'October, November and December are owed');
+assert.equal(listTxns(phone3, {}).length, 3);
+assert.equal(runRecurring(phone3, '2026-12-15'), 0, 'a second run must add nothing');
+assert.equal(listTxns(phone3, {}).length, 3);
+assert.equal(listRules(phone3)[0].last_run, '2026-12-01');
+
+// A record you changed by hand must survive a later run.
+const novId = `rec:${rentId}:2026-11-01`;
+saveTxn(phone3, {
+  id: novId, account_id: 'seed-cash', category_id: 'seed-home', amount_minor: 1600000,
+  kind: 'expense', date: '2026-11-01', note: 'Rent plus water',
+});
+phone3.runSync(`UPDATE recurring SET last_run = NULL WHERE id = ?`, [rentId]);
+runRecurring(phone3, '2026-12-15');
+assert.equal(getTxn(phone3, novId)!.amount_minor, 1600000, 'the generator must not overwrite your edit');
+assert.equal(getTxn(phone3, novId)!.note, 'Rent plus water');
+
+// A record you deleted must stay deleted.
+softDelete(phone3, 'txns', `rec:${rentId}:2026-10-01`);
+phone3.runSync(`UPDATE recurring SET last_run = NULL WHERE id = ?`, [rentId]);
+runRecurring(phone3, '2026-12-15');
+assert.equal(listTxns(phone3, {}).length, 2, 'a deleted record must not come back');
+
+// Rules travel in the backup file.
+const phone4 = makeDb();
+migrate(phone4);
+const withRules = parseBackup(JSON.stringify(buildBackup(readAll(phone3))));
+if (!withRules.ok) throw new Error(withRules.error);
+upsertAll(phone4, withRules.backup.data);
+assert.equal(listRules(phone4).length, 1, 'the new phone must get the rules too');
+assert.equal(runRecurring(phone4, '2026-12-15'), 0, 'and must not make the same records again');
+
+
+// --- transfers, opening balance, last used category -------------------------
+import {
+  accountBalances, deleteTransfer, getTransfer, lastUsedCategory, listAccounts,
+  saveAccount, saveTransfer,
+} from './db.ts';
+
+const bank = makeDb();
+migrate(bank);
+assert.equal(bank.getFirstSync<{ user_version: number }>('PRAGMA user_version')!.user_version, 3);
+
+// An opening balance is what the account held before Tabi.
+saveAccount(bank, { id: 'seed-cash', name: 'Cash', type: 'cash', opening_minor: 500000 });
+saveAccount(bank, { name: 'Bank', type: 'bank', opening_minor: 2000000 });
+const two = listAccounts(bank);
+assert.equal(two.length, 2);
+const bankId = two.find((a) => a.name === 'Bank')!.id;
+const balance = (id: string) => accountBalances(bank).find((a) => a.id === id)!.balance_minor;
+assert.equal(balance('seed-cash'), 500000, 'the opening balance must show');
+assert.equal(balance(bankId), 2000000);
+
+// An edit keeps the id, so it does not make a second account.
+saveAccount(bank, { id: bankId, name: 'Savings', type: 'bank', opening_minor: 2500000 });
+assert.equal(listAccounts(bank).length, 2, 'editing must not add an account');
+assert.equal(balance(bankId), 2500000);
+
+// A spend moves one balance.
+saveTxn(bank, {
+  id: uuid(), account_id: 'seed-cash', category_id: 'seed-food', amount_minor: 30000,
+  kind: 'expense', date: '2026-12-04', note: 'lunch',
+});
+assert.equal(balance('seed-cash'), 470000);
+
+// A transfer moves two balances and makes nothing.
+const g = saveTransfer(bank, {
+  from_id: 'seed-cash', to_id: bankId, amount_minor: 100000,
+  date: '2026-12-05', note: 'to savings',
+});
+assert.equal(balance('seed-cash'), 370000, 'money left the cash account');
+assert.equal(balance(bankId), 2600000, 'and arrived in the other one');
+assert.equal(listTxns(bank, {}).length, 3, 'a transfer shows as two records');
+
+const totals = monthTotals(bank, '2026-12');
+assert.equal(totals.expense, 30000, 'a transfer is not an expense');
+assert.equal(totals.income, 0, 'and it is not income');
+
+// Saving it again edits it. It never doubles.
+saveTransfer(bank, {
+  group: g, from_id: 'seed-cash', to_id: bankId, amount_minor: 150000,
+  date: '2026-12-05', note: 'to savings',
+});
+assert.equal(listTxns(bank, {}).length, 3, 'an edit must not make a third half');
+assert.equal(balance('seed-cash'), 320000);
+assert.equal(balance(bankId), 2650000);
+
+const back = getTransfer(bank, g)!;
+assert.equal(back.from_id, 'seed-cash');
+assert.equal(back.to_id, bankId);
+assert.equal(back.amount_minor, 150000);
+assert.equal(back.note, 'to savings', 'the note stays the note you typed');
+
+// Deleting takes both halves. Half a transfer would break both balances.
+deleteTransfer(bank, g);
+assert.equal(listTxns(bank, {}).length, 1, 'both halves go');
+assert.equal(balance('seed-cash'), 470000, 'the balance goes back');
+assert.equal(balance(bankId), 2500000);
+
+// A transfer is not a category you "used", so it must not become the default.
+assert.equal(lastUsedCategory(bank, 'expense'), 'seed-food');
+saveTxn(bank, {
+  id: uuid(), account_id: 'seed-cash', category_id: 'seed-bills', amount_minor: 90000,
+  kind: 'expense', date: '2026-12-09', note: 'water',
+});
+assert.equal(lastUsedCategory(bank, 'expense'), 'seed-bills', 'the newest one wins');
+assert.equal(lastUsedCategory(bank, 'income'), null, 'no income yet, so no default');
+
+// A backup carries transfers and opening balances to the new phone.
+const phone5 = makeDb();
+migrate(phone5);
+const g2 = saveTransfer(bank, {
+  from_id: 'seed-cash', to_id: bankId, amount_minor: 25000, date: '2026-12-10', note: '',
+});
+const moved = parseBackup(JSON.stringify(buildBackup(readAll(bank))));
+if (!moved.ok) throw new Error(moved.error);
+upsertAll(phone5, moved.backup.data);
+assert.equal(getTransfer(phone5, g2)!.amount_minor, 25000, 'the transfer travels');
+assert.equal(
+  accountBalances(phone5).find((a) => a.id === 'seed-cash')!.balance_minor,
+  accountBalances(bank).find((a) => a.id === 'seed-cash')!.balance_minor,
+  'and both phones agree on the balance',
+);
+
+
+// The upgrade a phone with real data will actually take: it sits at v2, with
+// records already written, and must reach v3 without losing any of them.
+import { MIGRATIONS } from './db.ts';
+
+const old = makeDb();
+old.execSync('PRAGMA journal_mode = WAL');
+old.withTransactionSync(() => MIGRATIONS[0](old));
+old.withTransactionSync(() => MIGRATIONS[1](old));
+old.execSync('PRAGMA user_version = 2');
+
+old.runSync(
+  `INSERT INTO txns (id, account_id, category_id, amount_minor, kind, date, note, updated_at, deleted)
+   VALUES ('kept', 'seed-cash', 'seed-food', 12345, 'expense', '2026-11-30', 'before the upgrade', 1, 0)`,
+);
+assert.equal(old.getAllSync('SELECT id FROM txns').length, 1);
+
+migrate(old);
+assert.equal(old.getFirstSync<{ user_version: number }>('PRAGMA user_version')!.user_version, 3);
+assert.equal(getTxn(old, 'kept')!.amount_minor, 12345, 'the old record must survive');
+assert.equal(getTxn(old, 'kept')!.transfer_group, null, 'and it is not a transfer');
+assert.equal(listTxns(old, {}).length, 1, 'and it still lists');
+
+// The new feature works on the upgraded database.
+saveAccount(old, { name: 'Bank', type: 'bank', opening_minor: 0 });
+const upBank = listAccounts(old).find((a) => a.name === 'Bank')!.id;
+saveTransfer(old, {
+  from_id: 'seed-cash', to_id: upBank, amount_minor: 5000, date: '2026-12-01', note: '',
+});
+assert.equal(listTxns(old, {}).length, 3);
+assert.equal(monthTotals(old, '2026-12').expense, 0, 'the transfer stays out of the totals');
+
+// Running migrate again must change nothing.
+migrate(old);
+assert.equal(listTxns(old, {}).length, 3, 'a second migrate must be harmless');
+
+
+// --- the calendar grid ------------------------------------------------------
+import { monthGrid } from './money.ts';
+
+// December 2026 starts on a Tuesday, so the grid has one blank before day 1.
+const dec = monthGrid('2026-12');
+assert.equal(dec.length, 1 + 31, 'one lead blank plus 31 days');
+assert.equal(dec[0], null);
+assert.equal(dec[1], '2026-12-01');
+assert.equal(dec[31], '2026-12-31');
+assert.equal(new Date(`${dec[1]}T00:00:00`).getDay(), 2, 'the first is a Tuesday');
+
+// A month that starts on a Monday has no blank at all.
+const feb = monthGrid('2027-02');
+assert.equal(feb[0], '2027-02-01');
+assert.equal(feb.length, 28, 'February 2027 is 28 days and starts on Monday');
+
+// A leap February has 29.
+assert.equal(monthGrid('2028-02').filter(Boolean).length, 29);
+// Every cell that is not blank must belong to the month it was asked for.
+for (const iso of monthGrid('2027-08')) {
+  if (iso) assert.equal(iso.slice(0, 7), '2027-08');
+}
+
+console.log('ok — all checks passed (money, backup, SQL, repeating, transfers, upgrade, calendar)');

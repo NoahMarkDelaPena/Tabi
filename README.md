@@ -1,0 +1,181 @@
+# Tabi
+
+A budget app that keeps all data on one phone. There is no server and no account.
+You move your data to a new phone with a backup file.
+
+## Run it on your phone
+
+1. Install **Expo Go** from the Play Store or the App Store.
+2. In this folder, run:
+
+   ```
+   npm start
+   ```
+
+3. Scan the QR code with your phone. The phone and the computer must use the
+   same Wi-Fi. If the Wi-Fi blocks it, run `npm start -- --tunnel`.
+
+Change a file, and the phone shows the change. You do not need Android Studio
+and you do not need an emulator.
+
+## Checks
+
+```
+npm test        # money, backup file and the real SQL, under plain node
+npm run typecheck
+```
+
+`npm test` opens an in-memory SQLite database, runs the same statements the
+phone runs, writes a backup file, and imports it into a second empty database.
+If the migration or the import breaks, this fails before the phone sees it.
+
+## How it is built
+
+| Folder | What it holds |
+|---|---|
+| `app/` | the screens. The file name is the route (expo-router). |
+| `lib/db.ts` | the schema, the migrations and every query |
+| `lib/backup.ts` | the backup file format, with no expo imports so node can test it |
+| `lib/money.ts` | money and dates |
+| `lib/ui.tsx` | the small set of components |
+| `lib/theme.ts` | the colours, in light and dark |
+| `lib/recurring.ts` | the date logic for repeating records |
+| `lib/NumberFlow.tsx` | the amount that rolls digit by digit |
+| `lib/Logo.tsx` | the mark and the wordmark |
+| `brand/` | the identity, and the script that builds every asset |
+
+## Rules this app keeps
+
+1. **Money is an integer of minor units.** Never a float.
+2. **Each record has a UUID made on the phone, plus `updated_at` and `deleted`.**
+3. **A delete is a soft delete.** The row stays, so a backup file can carry it.
+4. **On import, the newest record wins.** Therefore you can import the same
+   file two times, and you can import an old file and a new file in any order.
+5. **Seed rows have a fixed id and `updated_at = 0`.** Therefore an import onto
+   a fresh install lands on top of the defaults instead of making copies.
+
+Rules 2 to 4 are what a server sync would need later. They cost nothing now.
+
+## Make a real APK
+
+The build runs in the cloud. You still do not need Android Studio.
+`eas.json` holds three profiles: `development` (a dev client), `preview`
+(an APK you install yourself) and `production` (an app bundle for the Play
+Store).
+
+**EAS sends the last git commit, not your working folder.** Commit first, or
+the build ships whatever was committed last.
+
+One time:
+
+```
+npx eas-cli@latest login
+npx eas-cli@latest init
+```
+
+`init` writes an `extra.eas.projectId` into app.json. Then, for each build:
+
+```
+npm run build:apk
+```
+
+EAS makes an Android keystore for you the first time and keeps it. Keep that
+account: a later build must be signed with the same key, or the phone refuses
+to update the app in place.
+
+When the build finishes, EAS gives you a link and a QR code. Open it on the
+phone and install the APK.
+
+## Brand
+
+[brand/BRAND.md](brand/BRAND.md) holds the name, the mark, the colour and the
+voice. Open brand/sheet.html in a browser to see it all on one page.
+
+Every asset is generated:
+
+```
+npm run brand
+```
+
+The mark is four vertical rules, each narrower than the last, the final one a
+hairline. Its geometry lives only in brand/build.mjs, so it cannot drift.
+Note: Expo Go shows its own icon and splash. The Tabi icon and splash appear
+in a real build.
+
+## The look
+
+An iOS app on both platforms: a grey grouped background, white cards with no
+border, large corner radii, and one rounded face everywhere.
+
+| Rule | Why |
+|---|---|
+| Nunito, four weights | the open stand-in for SF Pro Rounded |
+| Cards are filled, never outlined | iOS lifts with a soft shadow, not a border |
+| Radii 12 / 14 / 20 / 28 | small controls, cards, sheets |
+| Amounts use tabular figures | columns line up |
+| The tab bar is a floating capsule | screens keep `useTabSpace()` free at the bottom |
+
+Nothing sets `fontWeight`: a custom font needs its own family per weight.
+The app holds the native splash until the font loads.
+
+## Dialogs, toasts and the keyboard
+
+`Alert.alert` draws a Material dialog on Android and an iOS one on iOS, and a
+system toast on Android is a grey pill. Both fight the look, so Tabi draws its
+own in `lib/feedback.tsx`:
+
+- `confirm({ title, message, actions })` — same call shape as `Alert.alert`,
+  one host mounted at the root, identical on both platforms.
+- `toast(text, detail?, kind?)` — a card that fades in over the tab bar.
+
+The amount uses the keyboard of the phone (`decimal-pad`). There is no custom
+keypad any more.
+
+The date uses a month grid in a bottom sheet (`lib/Calendar.tsx`). The two
+date-picker packages worth having either fight the peer tree or draw a Material
+dialog on Android, which is the look we are moving away from.
+
+## Motion
+
+The app uses the **built-in `Animated` API** of React Native, not Reanimated.
+Reanimated 4 needs `react-native-worklets`, and worklets do not run inside
+Expo Go. Expo Go is how this app is developed, so Reanimated is out. Transforms
+and opacity still run on the native thread. Everything moves on one curve,
+`cubic-bezier(.22, 1, .36, 1)`, exported as `ease` from `lib/theme.ts`.
+
+- `NumberFlow` rolls each digit of an amount in its own column.
+- `usePressScale` springs a button down and back.
+- `Enter` fades and lifts a row in, with a small delay for each row.
+- `Progress` grows its bar.
+- The tab bar is a floating capsule on `expo-blur` (`lib/TabBar.tsx`), with a
+  filled pill that springs across to the tab you picked. Nothing else blurs.
+
+The add screen is a native bottom sheet (`presentation: "formSheet"`).
+On Android below API 30 it falls back to a full modal.
+
+## Repeating records
+
+`Settings -> Rules` holds rent, salary and subscriptions. Tabi checks the rules
+at each launch and makes the records they owe, so a rule still works with no
+connection.
+
+The id of a made record is `rec:<rule>:<date>`, and the insert does nothing when
+that id is already there. Therefore a second launch adds nothing, a record you
+edited keeps your amount, and a record you deleted stays deleted.
+
+## Transfers
+
+Moving money between your own accounts is two records that share a
+`transfer_group`: one leaves the first account, one arrives in the second.
+Both ids come from the group, so saving the same transfer again edits it
+instead of making a second pair.
+
+A transfer changes two balances, but it is not income and it is not an expense,
+so it is left out of every month total and out of every budget. It is edited by
+deleting it and writing it again.
+
+## Not done yet
+
+Receipt photos, reports, reminders, an app lock. An opening balance cannot be
+negative yet, so a credit card with debt needs a workaround.
+The currency symbol does not travel in the backup file.

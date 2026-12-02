@@ -1,0 +1,397 @@
+import { Ionicons } from '@expo/vector-icons';
+import { BlurView } from 'expo-blur';
+import { ReactNode, useEffect, useRef } from 'react';
+import {
+  Animated, Pressable, StyleProp, StyleSheet, Text, TextInput, TextInputProps,
+  TextStyle, View, ViewStyle,
+} from 'react-native';
+import { ease, lift, radius, space, type, useColors, useIsDark } from './theme';
+
+// iOS on both platforms: filled cards with no border, large radii, one rounded
+// face. Nothing here sets fontWeight — a custom font needs its own family.
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
+// ------------------------------------------------------------------- motion
+
+export function usePressScale(to = 0.97) {
+  const scale = useRef(new Animated.Value(1)).current;
+  const spring = (toValue: number) =>
+    Animated.spring(scale, { toValue, useNativeDriver: true, speed: 40, bounciness: 4 }).start();
+  return {
+    style: { transform: [{ scale }] },
+    onPressIn: () => spring(to),
+    onPressOut: () => spring(1),
+  };
+}
+
+export function Enter({ children, delay = 0, style }: {
+  children: ReactNode; delay?: number; style?: StyleProp<ViewStyle>;
+}) {
+  const t = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(t, { toValue: 1, duration: 420, delay, easing: ease, useNativeDriver: true }).start();
+  }, [delay, t]);
+  return (
+    <Animated.View style={[{
+      opacity: t,
+      transform: [{ translateY: t.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }],
+    }, style]}>
+      {children}
+    </Animated.View>
+  );
+}
+
+export function Glass({ intensity = 40, style }: { intensity?: number; style?: StyleProp<ViewStyle> }) {
+  const dark = useIsDark();
+  return (
+    <BlurView
+      intensity={intensity}
+      tint={dark ? 'dark' : 'light'}
+      style={[StyleSheet.absoluteFill, style]}
+      pointerEvents="none"
+    />
+  );
+}
+
+// --------------------------------------------------------------------- type
+
+export function LargeTitle({ children, style }: { children: ReactNode; style?: StyleProp<TextStyle> }) {
+  const c = useColors();
+  return <Text style={[type.largeTitle, { color: c.fg }, style]}>{children}</Text>;
+}
+
+export function Title({ children, style }: { children: ReactNode; style?: StyleProp<TextStyle> }) {
+  const c = useColors();
+  return <Text style={[type.title, { color: c.fg }, style]}>{children}</Text>;
+}
+
+export function Label({ children, style, numberOfLines }: {
+  children: ReactNode; style?: StyleProp<TextStyle>; numberOfLines?: number;
+}) {
+  const c = useColors();
+  return <Text numberOfLines={numberOfLines} style={[type.label, { color: c.mutedFg }, style]}>{children}</Text>;
+}
+
+export function Value({ children, style, numberOfLines }: {
+  children: ReactNode; style?: StyleProp<TextStyle>; numberOfLines?: number;
+}) {
+  const c = useColors();
+  return <Text numberOfLines={numberOfLines} style={[type.strong, { color: c.fg }, style]}>{children}</Text>;
+}
+
+export function Meta({ children, style, numberOfLines }: {
+  children: ReactNode; style?: StyleProp<TextStyle>; numberOfLines?: number;
+}) {
+  const c = useColors();
+  return <Text numberOfLines={numberOfLines} style={[type.meta, { color: c.mutedFg }, style]}>{children}</Text>;
+}
+
+export function Num({ children, style }: { children: ReactNode; style?: StyleProp<TextStyle> }) {
+  const c = useColors();
+  return <Text style={[type.num, { color: c.fg }, style]}>{children}</Text>;
+}
+
+/** A big iOS navigation title, with an optional control on its right. */
+export function ScreenHeader({ name, line, right }: {
+  name: ReactNode; line?: ReactNode; right?: ReactNode;
+}) {
+  return (
+    <Enter>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 36 }}>
+        {typeof name === 'string' ? <LargeTitle>{name}</LargeTitle> : name}
+        {right}
+      </View>
+      {line ? <View style={{ marginTop: space.xs }}>{line}</View> : null}
+    </Enter>
+  );
+}
+
+export function SectionTitle({ children, count, right }: {
+  children: ReactNode; count?: number | string; right?: ReactNode;
+}) {
+  const c = useColors();
+  return (
+    <View style={{
+      flexDirection: 'row', alignItems: 'center', gap: space.sm,
+      marginBottom: space.md, paddingHorizontal: space.xs,
+    }}>
+      <Text style={[type.header, { color: c.fg }]}>{children}</Text>
+      {count !== undefined && <Text style={[type.meta, { color: c.subtleFg }]}>{count}</Text>}
+      <View style={{ flex: 1 }} />
+      {right}
+    </View>
+  );
+}
+
+// ----------------------------------------------------------------- surfaces
+
+export function Card({ children, style, flat }: {
+  children: ReactNode; style?: StyleProp<ViewStyle>; flat?: boolean;
+}) {
+  const c = useColors();
+  return (
+    <View style={[{
+      backgroundColor: c.card, borderRadius: radius.xl, padding: space.lg,
+      shadowColor: c.shadow,
+    }, !flat && lift, style]}>
+      {children}
+    </View>
+  );
+}
+
+export function Foot({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  const c = useColors();
+  return (
+    <View style={[{
+      borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.separator,
+      paddingTop: space.md, marginTop: space.lg,
+      flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    }, style]}>
+      {children}
+    </View>
+  );
+}
+
+/** An iOS separator: hairline, inset past the icon. */
+export function Divider({ inset = 0 }: { inset?: number }) {
+  const c = useColors();
+  return (
+    <View style={{
+      height: StyleSheet.hairlineWidth, backgroundColor: c.separator, marginLeft: inset,
+    }} />
+  );
+}
+
+// ------------------------------------------------------------------ control
+
+type ButtonProps = {
+  title: string;
+  onPress: () => void;
+  variant?: 'primary' | 'outline' | 'ghost' | 'destructive';
+  icon?: keyof typeof Ionicons.glyphMap;
+  disabled?: boolean;
+  style?: StyleProp<ViewStyle>;
+};
+
+export function Button({ title, onPress, variant = 'primary', icon, disabled, style }: ButtonProps) {
+  const c = useColors();
+  const press = usePressScale();
+  const bg = variant === 'primary' ? c.primary
+    : variant === 'destructive' ? c.destructive
+      : variant === 'outline' ? c.fill : 'transparent';
+  const fg = variant === 'primary' ? c.primaryFg
+    : variant === 'destructive' ? '#FFFFFF'
+      : variant === 'ghost' ? c.mutedFg : c.fg;
+  return (
+    <AnimatedPressable
+      onPress={onPress}
+      disabled={disabled}
+      onPressIn={press.onPressIn}
+      onPressOut={press.onPressOut}
+      style={[{
+        backgroundColor: bg,
+        borderRadius: radius.lg,
+        paddingVertical: 15, paddingHorizontal: space.lg,
+        flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.sm,
+        opacity: disabled ? 0.35 : 1,
+      }, press.style, style]}
+    >
+      {icon ? <Ionicons name={icon} size={18} color={fg} /> : null}
+      <Text style={[type.button, { color: fg }]}>{title}</Text>
+    </AnimatedPressable>
+  );
+}
+
+export function Input(props: TextInputProps) {
+  const c = useColors();
+  return (
+    <TextInput
+      placeholderTextColor={c.subtleFg}
+      {...props}
+      style={[type.body, {
+        backgroundColor: c.fill, borderRadius: radius.md,
+        paddingHorizontal: space.lg, paddingVertical: 14, color: c.fg,
+      }, props.style]}
+    />
+  );
+}
+
+export function Chip({ label, on, onPress, icon, style }: {
+  label: string; on: boolean; onPress: () => void;
+  icon?: ReactNode; style?: StyleProp<ViewStyle>;
+}) {
+  const c = useColors();
+  const press = usePressScale(0.95);
+  return (
+    <AnimatedPressable
+      onPress={onPress}
+      onPressIn={press.onPressIn}
+      onPressOut={press.onPressOut}
+      style={[{
+        flexDirection: 'row', alignItems: 'center', gap: 6,
+        paddingHorizontal: space.lg, paddingVertical: 10,
+        borderRadius: radius.pill,
+        backgroundColor: on ? c.primary : c.fill,
+      }, press.style, style]}
+    >
+      {icon}
+      <Text style={[type.meta, { color: on ? c.primaryFg : c.fg, fontSize: 15 }]}>{label}</Text>
+    </AnimatedPressable>
+  );
+}
+
+/** The iOS segmented control: a grey trough, a white puck. */
+export function Segmented<T extends string>({ value, options, onChange }: {
+  value: T; options: { value: T; label: string }[]; onChange: (v: T) => void;
+}) {
+  const c = useColors();
+  return (
+    <View style={{
+      flexDirection: 'row', backgroundColor: c.fill, borderRadius: radius.md, padding: 3, gap: 3,
+    }}>
+      {options.map((o) => {
+        const on = o.value === value;
+        return (
+          <Pressable
+            key={o.value}
+            onPress={() => onChange(o.value)}
+            style={[{
+              flex: 1, paddingVertical: 9, borderRadius: radius.sm + 2, alignItems: 'center',
+              backgroundColor: on ? c.card : 'transparent',
+            }, on && { ...lift, shadowOpacity: 0.08, shadowRadius: 4, shadowOffset: { width: 0, height: 1 } }]}
+          >
+            <Text style={[type.meta, { color: on ? c.fg : c.mutedFg, fontSize: 14 }]}>{o.label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+export function Progress({ ratio, color }: { ratio: number; color?: string }) {
+  const c = useColors();
+  const pct = Math.max(0, Math.min(1, ratio)) * 100;
+  const w = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(w, { toValue: pct, duration: 650, easing: ease, useNativeDriver: false }).start();
+  }, [pct, w]);
+  const width = w.interpolate({ inputRange: [0, 100], outputRange: ['0%', '100%'] });
+  return (
+    <View style={{ height: 6, borderRadius: radius.pill, backgroundColor: c.fill, overflow: 'hidden' }}>
+      <Animated.View style={{ height: '100%', borderRadius: radius.pill, backgroundColor: color ?? c.primary, width }} />
+    </View>
+  );
+}
+
+/** An icon in a filled rounded square, the way an iOS app lists its items. */
+export function CategoryIcon({ name, color, size = 18, tint }: {
+  name?: string | null; color?: string; size?: number; tint?: string;
+}) {
+  const c = useColors();
+  return (
+    <View style={{
+      width: size * 2.2, height: size * 2.2, borderRadius: radius.md,
+      backgroundColor: tint ?? c.fill,
+      alignItems: 'center', justifyContent: 'center',
+    }}>
+      <Ionicons
+        name={(name as keyof typeof Ionicons.glyphMap) ?? 'pricetag'}
+        size={size}
+        color={color ?? c.fg}
+      />
+    </View>
+  );
+}
+
+export function MonthNav({ label, onPrev, onNext }: {
+  label: string; onPrev: () => void; onNext: () => void;
+}) {
+  const c = useColors();
+  const btn = {
+    width: 34, height: 34, borderRadius: radius.pill, backgroundColor: c.fill,
+    alignItems: 'center' as const, justifyContent: 'center' as const,
+  };
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+      <Pressable onPress={onPrev} style={btn} hitSlop={10}>
+        <Ionicons name="chevron-back" size={17} color={c.fg} />
+      </Pressable>
+      <Text style={[type.header, { color: c.fg }]}>{label}</Text>
+      <Pressable onPress={onNext} style={btn} hitSlop={10}>
+        <Ionicons name="chevron-forward" size={17} color={c.fg} />
+      </Pressable>
+    </View>
+  );
+}
+
+export function Empty({ icon, title, hint }: {
+  icon: keyof typeof Ionicons.glyphMap; title: string; hint?: string;
+}) {
+  const c = useColors();
+  return (
+    <View style={{ alignItems: 'center', paddingVertical: 48, gap: space.sm }}>
+      <View style={{
+        width: 56, height: 56, borderRadius: radius.pill, backgroundColor: c.fill,
+        alignItems: 'center', justifyContent: 'center',
+      }}>
+        <Ionicons name={icon} size={24} color={c.subtleFg} />
+      </View>
+      <Title style={{ fontSize: 17 }}>{title}</Title>
+      {hint ? <Label style={{ textAlign: 'center', maxWidth: 260 }}>{hint}</Label> : null}
+    </View>
+  );
+}
+
+// --------------------------------------------------------------------- rows
+
+import type { TxnRow } from './db';
+import { formatDate, formatMoney } from './money';
+
+export function TxnItem({ row, symbol, onPress }: {
+  row: TxnRow; symbol: string; onPress?: () => void;
+}) {
+  const c = useColors();
+  const income = row.kind === 'income';
+  // A transfer moved money, it did not make or spend it, so it stays grey.
+  const transfer = !!row.transfer_group;
+  return (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => ({
+        flexDirection: 'row', alignItems: 'center', gap: space.md,
+        paddingVertical: 11, opacity: pressed ? 0.55 : 1,
+      })}
+    >
+      <CategoryIcon name={transfer ? 'swap-horizontal' : row.icon} />
+      <View style={{ flex: 1, gap: 1 }}>
+        <Value numberOfLines={1}>
+          {transfer ? (row.note || 'Transfer') : (row.note || row.category_name || 'Record')}
+        </Value>
+        <Meta numberOfLines={1} style={{ color: c.subtleFg }}>
+          {formatDate(row.date)}
+          {transfer
+            ? ` · ${income ? 'into' : 'out of'} ${row.account_name}`
+            : (row.note && row.category_name ? ` · ${row.category_name}` : '')}
+        </Meta>
+      </View>
+      <Num style={{ color: transfer ? c.subtleFg : income ? c.success : c.fg }}>
+        {income ? '+' : '−'}{formatMoney(row.amount_minor, symbol)}
+      </Num>
+    </Pressable>
+  );
+}
+
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { BAR_HEIGHT } from './TabBar';
+
+/**
+ * The room a scrolling screen keeps free under the floating tab bar.
+ * A fixed number was too small on a phone with a gesture bar, so the last
+ * row of every list sat under the glass.
+ */
+export function useTabSpace(): number {
+  const insets = useSafeAreaInsets();
+  // The capsule floats: its own height, the gap under it, and the inset.
+  return BAR_HEIGHT + space.sm + insets.bottom + space.xl;
+}

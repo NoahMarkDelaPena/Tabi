@@ -1,0 +1,330 @@
+import { Ionicons } from '@expo/vector-icons';
+import * as DocumentPicker from 'expo-document-picker';
+import { File, Paths } from 'expo-file-system';
+import { useRouter } from 'expo-router';
+import * as Sharing from 'expo-sharing';
+import { useSQLiteContext } from 'expo-sqlite';
+import { useState } from 'react';
+import { Modal, Pressable, ScrollView, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  accountBalances, addCategory, getAccount, getMeta, listCategories, listRules,
+  listTxns, readAll, saveAccount, setMeta, softDelete, upsertAll, type Kind,
+} from '@/lib/db';
+import { useQuery } from '@/lib/useQuery';
+import { confirm, toast } from '@/lib/feedback';
+import { formatDate, formatMoney, parseAmount, toInput } from '@/lib/money';
+import { lift, radius, space, type, useColors } from '@/lib/theme';
+import {
+  Button, Card, CategoryIcon, Chip, Divider, Enter, Input, Label, Meta,
+  ScreenHeader, SectionTitle, Segmented, Title, useTabSpace, Value,
+} from '@/lib/ui';
+import { backupFilename, buildBackup, countRows, parseBackup, toCsv } from '@/lib/backup';
+
+export default function Settings() {
+  const c = useColors();
+  const db = useSQLiteContext();
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const tabSpace = useTabSpace();
+  const [tick, setTick] = useState(0);
+  const [account, setAccount] = useState<{ id?: string; name: string; opening: string } | null>(null);
+  const [newCategory, setNewCategory] = useState('');
+  const [newKind, setNewKind] = useState<Kind>('expense');
+
+  const symbol = useQuery((db) => getMeta(db, 'currency', '₱'), [tick]) ?? '₱';
+  const lastExport = useQuery((db) => getMeta(db, 'last_export', ''), [tick]) ?? '';
+  const accounts = useQuery((db) => accountBalances(db), [tick]) ?? [];
+  const categories = useQuery((db) => listCategories(db), [tick]) ?? [];
+  const rules = useQuery((db) => listRules(db), [tick]) ?? [];
+  const refresh = () => setTick((t) => t + 1);
+
+  async function writeAndShare(name: string, body: string, mime: string) {
+    const file = new File(Paths.cache, name);
+    if (file.exists) file.delete();
+    file.create();
+    file.write(body);
+    if (!(await Sharing.isAvailableAsync())) {
+      toast('Cannot share here', file.uri, 'warn');
+      return;
+    }
+    await Sharing.shareAsync(file.uri, { mimeType: mime, dialogTitle: name });
+  }
+
+  async function exportJson() {
+    try {
+      await writeAndShare(backupFilename(), JSON.stringify(buildBackup(readAll(db))), 'application/json');
+      setMeta(db, 'last_export', new Date().toISOString().slice(0, 10));
+      refresh();
+      toast('Backup exported', 'Keep it somewhere you will find it.');
+    } catch (e) {
+      toast('Export failed', String(e), 'fail');
+    }
+  }
+
+  async function exportCsv() {
+    try {
+      await writeAndShare(backupFilename().replace('.json', '.csv'), toCsv(listTxns(db, {})), 'text/csv');
+    } catch (e) {
+      toast('Export failed', String(e), 'fail');
+    }
+  }
+
+  async function importJson() {
+    try {
+      const picked = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true });
+      if (picked.canceled || !picked.assets?.[0]) return;
+      const result = parseBackup(await new File(picked.assets[0].uri).text());
+      if (!result.ok) {
+        toast('Cannot read this file', result.error, 'fail');
+        return;
+      }
+      const total = countRows(result.backup);
+      confirm({
+        title: 'Import this backup?',
+        message: `It holds ${total} rows from ${result.backup.exportedAt.slice(0, 10)}. `
+          + 'Tabi keeps the newest version of each record, so nothing is lost.',
+        actions: [
+          { label: 'Cancel', cancel: true },
+          {
+            label: 'Import',
+            onPress: () => {
+              const written = upsertAll(db, result.backup.data);
+              refresh();
+              toast('Import done', `${written} of ${total} rows were new or newer.`);
+            },
+          },
+        ],
+      });
+    } catch (e) {
+      toast('Import failed', String(e), 'fail');
+    }
+  }
+
+  const row = ({ pressed }: { pressed: boolean }) => ({
+    flexDirection: 'row' as const, alignItems: 'center' as const,
+    gap: space.md, paddingVertical: 12, opacity: pressed ? 0.55 : 1,
+  });
+
+  return (
+    <>
+      <ScrollView
+        contentContainerStyle={{
+          paddingHorizontal: space.lg, paddingTop: insets.top + space.md,
+          paddingBottom: tabSpace, gap: space.xl,
+        }}
+        showsVerticalScrollIndicator={false}
+      >
+        <ScreenHeader name="More" />
+
+        <Enter delay={40}>
+          <Card style={{ paddingVertical: space.sm }}>
+            <Pressable onPress={() => router.push('/rule')} style={row}>
+              <CategoryIcon name="repeat" />
+              <View style={{ flex: 1, gap: 1 }}>
+                <Value>Repeating records</Value>
+                <Meta style={{ color: c.subtleFg }}>
+                  {rules.length === 0 ? 'Rent, salary, a subscription'
+                    : `${rules.length} ${rules.length === 1 ? 'rule' : 'rules'}`}
+                </Meta>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={c.subtleFg} />
+            </Pressable>
+          </Card>
+        </Enter>
+
+        <Enter delay={80}>
+          <SectionTitle>Backup</SectionTitle>
+          <Card style={{ gap: space.md }}>
+            <Label>
+              Tabi keeps your data on this phone only. Export a file before you change phones,
+              then import it on the new one.
+            </Label>
+            <Button title="Export backup" icon="arrow-down-circle-outline" onPress={exportJson} />
+            <View style={{ flexDirection: 'row', gap: space.sm }}>
+              <Button title="Import" variant="outline" icon="arrow-up-circle-outline" onPress={importJson} style={{ flex: 1 }} />
+              <Button title="CSV" variant="outline" icon="grid-outline" onPress={exportCsv} style={{ flex: 1 }} />
+            </View>
+            <Divider />
+            <Meta style={{ color: lastExport ? c.mutedFg : c.destructive }}>
+              {lastExport ? `Last export · ${formatDate(lastExport)}` : 'Never exported'}
+            </Meta>
+          </Card>
+        </Enter>
+
+        <Enter delay={120}>
+          <SectionTitle count={accounts.length}>Accounts</SectionTitle>
+          <Card style={{ paddingVertical: space.sm }}>
+            {accounts.map((a, i) => (
+              <View key={a.id}>
+                {i > 0 && <Divider inset={52} />}
+                <Pressable
+                  onPress={() => {
+                    const full = getAccount(db, a.id);
+                    setAccount({ id: a.id, name: a.name, opening: toInput(full?.opening_minor ?? 0) });
+                  }}
+                  style={row}
+                >
+                  <CategoryIcon name={a.type === 'cash' ? 'wallet' : 'card'} />
+                  <View style={{ flex: 1, gap: 1 }}>
+                    <Value>{a.name}</Value>
+                    <Meta style={{ color: c.subtleFg }}>{formatMoney(a.balance_minor, symbol)}</Meta>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={c.subtleFg} />
+                </Pressable>
+              </View>
+            ))}
+            <Divider />
+            <View style={{ paddingTop: space.md }}>
+              <Button
+                title="Add an account"
+                variant="outline"
+                icon="add"
+                onPress={() => setAccount({ name: '', opening: '' })}
+              />
+            </View>
+          </Card>
+          <Label style={{ marginTop: space.sm, paddingHorizontal: space.xs }}>
+            The opening balance is what the account held before Tabi.
+          </Label>
+        </Enter>
+
+        <Enter delay={160}>
+          <SectionTitle count={categories.length}>Categories</SectionTitle>
+          <Card style={{ gap: space.md }}>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
+              {categories.map((cat) => (
+                <Chip
+                  key={cat.id}
+                  label={cat.name}
+                  on={false}
+                  icon={<CategoryIcon name={cat.icon} size={11} tint="transparent"
+                    color={cat.kind === 'income' ? c.success : c.mutedFg} />}
+                  onPress={() =>
+                    confirm({
+                      title: `Delete ${cat.name}?`,
+                      message: 'Old records keep their amount.',
+                      actions: [
+                        { label: 'Cancel', cancel: true },
+                        {
+                          label: 'Delete', destructive: true,
+                          onPress: () => { softDelete(db, 'categories', cat.id); refresh(); toast('Category deleted'); },
+                        },
+                      ],
+                    })
+                  }
+                />
+              ))}
+            </View>
+            <Label>Tap a category to delete it.</Label>
+            <Divider />
+            <Segmented<Kind>
+              value={newKind}
+              onChange={setNewKind}
+              options={[{ value: 'expense', label: 'Expense' }, { value: 'income', label: 'Income' }]}
+            />
+            <View style={{ flexDirection: 'row', gap: space.sm }}>
+              <Input placeholder="New category" value={newCategory} onChangeText={setNewCategory} style={{ flex: 1 }} />
+              <Button
+                title="Add"
+                variant="outline"
+                disabled={!newCategory.trim()}
+                onPress={() => {
+                  addCategory(db, newCategory, newKind);
+                  toast(`${newCategory.trim()} added`);
+                  setNewCategory('');
+                  refresh();
+                }}
+              />
+            </View>
+          </Card>
+        </Enter>
+
+        <Enter delay={200}>
+          <SectionTitle>Currency</SectionTitle>
+          <Card style={{ gap: space.sm }}>
+            <Input
+              value={symbol}
+              onChangeText={(v) => { setMeta(db, 'currency', v || '₱'); refresh(); }}
+              maxLength={3}
+              style={[type.num, { width: 86, textAlign: 'center', fontSize: 20 }]}
+            />
+            <Label>The symbol Tabi shows before each amount.</Label>
+          </Card>
+        </Enter>
+
+        <Meta style={{ textAlign: 'center', color: c.subtleFg }}>Tabi · offline, on this phone</Meta>
+      </ScrollView>
+
+      <Modal visible={!!account} transparent animationType="fade" onRequestClose={() => setAccount(null)}>
+        <Pressable
+          onPress={() => setAccount(null)}
+          style={{ flex: 1, backgroundColor: c.scrim, justifyContent: 'center', padding: space.xl }}
+        >
+          <Pressable onPress={(e) => e.stopPropagation()}>
+            <View style={[{
+              backgroundColor: c.card, borderRadius: radius.xl, padding: space.xl, gap: space.md,
+              shadowColor: c.shadow,
+            }, lift]}>
+              <Title style={{ textAlign: 'center' }}>
+                {account?.id ? 'Edit account' : 'New account'}
+              </Title>
+              <Input
+                placeholder="Name"
+                value={account?.name ?? ''}
+                onChangeText={(name) => setAccount((a) => (a ? { ...a, name } : a))}
+                autoFocus={!account?.id}
+              />
+              <View>
+                <Input
+                  placeholder="0.00"
+                  keyboardType="decimal-pad"
+                  value={account?.opening ?? ''}
+                  onChangeText={(opening) => setAccount((a) => (a ? { ...a, opening } : a))}
+                  style={[type.num, { fontSize: 20 }]}
+                />
+                <Label style={{ marginTop: space.sm }}>
+                  Opening balance: what this account held before you started Tabi.
+                  Leave it empty for zero.
+                </Label>
+              </View>
+              <View style={{ flexDirection: 'row', gap: space.sm }}>
+                {account?.id && accounts.length > 1 && (
+                  <Button
+                    title="Delete"
+                    variant="outline"
+                    onPress={() => {
+                      softDelete(db, 'accounts', account.id!);
+                      setAccount(null);
+                      refresh();
+                      toast('Account deleted');
+                    }}
+                    style={{ flex: 1 }}
+                  />
+                )}
+                <Button
+                  title="Save"
+                  disabled={!account?.name.trim()}
+                  onPress={() => {
+                    if (!account?.name.trim()) return;
+                    saveAccount(db, {
+                      id: account.id,
+                      name: account.name,
+                      type: account.id ? (getAccount(db, account.id)?.type ?? 'bank') : 'bank',
+                      // An empty field means zero, not "invalid".
+                      opening_minor: account.opening.trim() ? (parseAmount(account.opening) ?? 0) : 0,
+                    });
+                    toast(account.id ? 'Account saved' : `${account.name.trim()} added`);
+                    setAccount(null);
+                    refresh();
+                  }}
+                  style={{ flex: 1 }}
+                />
+              </View>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+    </>
+  );
+}
