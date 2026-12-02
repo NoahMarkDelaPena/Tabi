@@ -59,9 +59,16 @@ Rules 2 to 4 are what a server sync would need later. They cost nothing now.
 ## Make a real APK
 
 The build runs in the cloud. You still do not need Android Studio.
-`eas.json` holds three profiles: `development` (a dev client), `preview`
-(an APK you install yourself) and `production` (an app bundle for the Play
-Store).
+`eas.json` holds three profiles. Use **preview** to get an APK you can install
+on your own phone:
+
+| Command | Profile | File | Use |
+|---|---|---|---|
+| `npm run build:apk` | preview | `.apk` | install it yourself |
+| `npm run build:store` | production | `.aab` | the Play Store only |
+
+An `.aab` cannot be installed on a phone. If you end up with one, you ran the
+wrong profile; build the preview one instead.
 
 **EAS sends the last git commit, not your working folder.** Commit first, or
 the build ships whatever was committed last.

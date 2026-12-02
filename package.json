@@ -38,7 +38,7 @@
     "typecheck": "tsc --noEmit",
     "brand": "node brand/build.mjs",
     "build:apk": "npx eas-cli@latest build -p android --profile preview",
-    "build:aab": "npx eas-cli@latest build -p android --profile production"
+    "build:store": "npx eas-cli@latest build -p android --profile production"
   },
   "private": true
 }
