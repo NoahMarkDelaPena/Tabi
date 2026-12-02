@@ -394,7 +394,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 export function useTabSpace(): number {
   const insets = useSafeAreaInsets();
   // The capsule floats: its own height, the gap under it, and the inset.
-  return BAR_HEIGHT + space.sm + insets.bottom + space.xl;
+  return BAR_HEIGHT + space.md + Math.max(insets.bottom, space.sm) + space.xl;
 }
 
 // ------------------------------------------------------------------- swipe

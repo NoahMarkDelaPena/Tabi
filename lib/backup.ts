@@ -1,6 +1,6 @@
 // Pure logic only. No expo imports, so `npm test` can run this under plain node.
 
-export const SCHEMA = 4; // 4 added people, utang, goals, tags and splits
+export const SCHEMA = 5; // 5 lets a goal sit on an account
 export const TABLES = ['accounts', 'categories', 'txns', 'budgets', 'recurring',
   'people', 'utang', 'goals', 'tags', 'txn_tags'] as const;
 export type TableName = (typeof TABLES)[number];

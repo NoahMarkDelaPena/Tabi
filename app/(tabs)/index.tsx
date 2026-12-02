@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { daySpend, getMeta, listBudgets, listTxns, monthTotals } from '@/lib/db';
 import { useQuery } from '@/lib/useQuery';
 import { Wordmark } from '@/lib/Logo';
-import { formatMoney, formatMonth, monthOf, project, shiftMonth, todayIso } from '@/lib/money';
+import { allowance, formatMoney, formatMonth, monthOf, shiftMonth, todayIso } from '@/lib/money';
 import { NumberFlow } from '@/lib/NumberFlow';
 import { lift, radius, space, type, useColors } from '@/lib/theme';
 import {
@@ -32,14 +32,11 @@ export default function Home() {
   const income = totals?.income ?? 0;
   const left = income - expense;
 
-  // Only for the month you are actually in, and not in its first days: rent
-  // lands on day one and would make day two look like a catastrophe.
+  // Only for the month you are actually in. It is arithmetic on what is left,
+  // not a guess at the rest of the month, so it cannot come out absurd.
   const today = todayIso();
   const thisMonth = month === monthOf(today);
-  const dayOfMonth = Number(today.slice(-2));
-  const forecast = thisMonth && expense > 0 && dayOfMonth >= 3
-    ? project(month, today, income, expense)
-    : null;
+  const budget = thisMonth && income > 0 ? allowance(month, today, income, expense) : null;
   const spentToday = useQuery((db) => daySpend(db, today), [today, month]) ?? 0;
 
   return (
@@ -73,7 +70,7 @@ export default function Home() {
           {thisMonth && (
             <Meta style={{ color: c.subtleFg, marginTop: space.xs }}>
               {spentToday > 0 ? `${formatMoney(spentToday, symbol)} today` : 'Nothing today'}
-              {forecast ? ` · ${formatMoney(forecast.per_day_minor, symbol)} a day on average` : ''}
+
             </Meta>
           )}
 
@@ -107,22 +104,34 @@ export default function Home() {
           </Card>
         </Enter>
 
-        {forecast && (
+        {budget && (
           <Enter delay={100}>
             <Card>
-              <Meta style={{ color: c.subtleFg }}>At this pace</Meta>
-              <Text style={[type.title, { color: c.fg, marginTop: space.xs, lineHeight: 30 }]}>
-                You will end the month with{' '}
-                <Text style={{ color: forecast.end_minor < 0 ? c.destructive : c.success }}>
-                  {formatMoney(forecast.end_minor, symbol)}
-                </Text>.
-              </Text>
+              <Meta style={{ color: c.subtleFg }}>
+                {budget.left_minor > 0 ? 'Safe to spend' : 'Over your income'}
+              </Meta>
+              {budget.left_minor > 0 ? (
+                <Text style={[type.title, { color: c.fg, marginTop: space.xs, lineHeight: 30 }]}>
+                  <Text style={{ color: c.success }}>
+                    {formatMoney(budget.per_day_minor, symbol)}
+                  </Text>
+                  {' a day for the rest of the month.'}
+                </Text>
+              ) : (
+                <Text style={[type.title, { color: c.fg, marginTop: space.xs, lineHeight: 30 }]}>
+                  {'You are '}
+                  <Text style={{ color: c.destructive }}>
+                    {formatMoney(-budget.left_minor, symbol)}
+                  </Text>
+                  {' past what came in this month.'}
+                </Text>
+              )}
               <Foot>
                 <Meta style={{ color: c.subtleFg }}>
-                  {formatMoney(forecast.per_day_minor, symbol)} a day
+                  {formatMoney(Math.abs(budget.left_minor), symbol)} left
                 </Meta>
                 <Meta style={{ color: c.subtleFg }}>
-                  {forecast.days_left} {forecast.days_left === 1 ? 'day' : 'days'} left
+                  {budget.days_left} {budget.days_left === 1 ? 'day' : 'days'} to go
                 </Meta>
               </Foot>
             </Card>

@@ -193,6 +193,12 @@ export const MIGRATIONS: ((db: SQLiteDatabase) => void)[] = [
     db.execSync(`ALTER TABLE txns ADD COLUMN split_group TEXT`);
     db.execSync(`CREATE INDEX txns_split ON txns (split_group)`);
   },
+
+  function v5(db) {
+    // A goal can sit on an account. The money does not move anywhere: it is
+    // the same balance, with part of it spoken for.
+    db.execSync(`ALTER TABLE goals ADD COLUMN account_id TEXT`);
+  },
 ];
 
 export function migrate(db: SQLiteDatabase): void {
@@ -644,7 +650,7 @@ const COLUMNS: Record<TableName, string[]> = {
     'every', 'day', 'start_date', 'last_run', 'updated_at', 'deleted'],
   people: ['id', 'name', 'updated_at', 'deleted'],
   utang: ['id', 'person_id', 'kind', 'amount_minor', 'date', 'note', 'updated_at', 'deleted'],
-  goals: ['id', 'name', 'target_minor', 'saved_minor', 'due', 'updated_at', 'deleted'],
+  goals: ['id', 'name', 'target_minor', 'saved_minor', 'due', 'account_id', 'updated_at', 'deleted'],
   tags: ['id', 'name', 'updated_at', 'deleted'],
   txn_tags: ['id', 'txn_id', 'tag_id', 'updated_at', 'deleted'],
 };
@@ -780,7 +786,10 @@ export function utangTotals(db: SQLiteDatabase) {
 
 export type Goal = {
   id: string; name: string; target_minor: number; saved_minor: number;
-  due: string | null; updated_at: number; deleted: number;
+  due: string | null;
+  /** Which account the money is sitting in, if you said. */
+  account_id: string | null;
+  updated_at: number; deleted: number;
 };
 
 export const listGoals = (db: SQLiteDatabase) =>
@@ -790,16 +799,19 @@ export const listGoals = (db: SQLiteDatabase) =>
   );
 
 export function saveGoal(db: SQLiteDatabase, g: {
-  id?: string; name: string; target_minor: number; saved_minor?: number; due?: string | null;
+  id?: string; name: string; target_minor: number; saved_minor?: number;
+  due?: string | null; account_id?: string | null;
 }) {
   const id = g.id ?? uuid();
   db.runSync(
-    `INSERT INTO goals (id, name, target_minor, saved_minor, due, updated_at, deleted)
-     VALUES (?, ?, ?, ?, ?, ?, 0)
+    `INSERT INTO goals (id, name, target_minor, saved_minor, due, account_id, updated_at, deleted)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 0)
      ON CONFLICT(id) DO UPDATE SET
        name = excluded.name, target_minor = excluded.target_minor,
-       due = excluded.due, updated_at = excluded.updated_at, deleted = 0`,
-    [id, g.name.trim(), g.target_minor, g.saved_minor ?? 0, g.due ?? null, now()],
+       due = excluded.due, account_id = excluded.account_id,
+       updated_at = excluded.updated_at, deleted = 0`,
+    [id, g.name.trim(), g.target_minor, g.saved_minor ?? 0, g.due ?? null,
+      g.account_id ?? null, now()],
   );
   return id;
 }
@@ -970,3 +982,26 @@ export const accountTxns = (db: SQLiteDatabase, accountId: string, limit = 200) 
      LIMIT ?`,
     [accountId, limit],
   );
+
+/**
+ * What is spoken for on an account, and what is actually free.
+ *
+ * Money set aside for a goal does not go anywhere — it is the same balance
+ * with a label on part of it. ponytail: a sum, not a second ledger. Moving it
+ * for real would mean an account per goal and a transfer every time you saved
+ * a hundred pesos.
+ */
+export function accountSplit(db: SQLiteDatabase, accountId: string) {
+  const balance = accountBalances(db).find((a) => a.id === accountId)?.balance_minor ?? 0;
+  const row = db.getFirstSync<{ set_aside: number }>(
+    `SELECT COALESCE(SUM(saved_minor), 0) AS set_aside
+     FROM goals WHERE deleted = 0 AND account_id = ?`,
+    [accountId],
+  );
+  const set_aside_minor = row?.set_aside ?? 0;
+  return {
+    balance_minor: balance,
+    set_aside_minor,
+    free_minor: balance - set_aside_minor,
+  };
+}

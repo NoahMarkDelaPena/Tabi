@@ -46,7 +46,9 @@ export function FloatingTabBar({ state, navigateToTab, insets }: BottomTabBarPro
       pointerEvents="box-none"
       style={{
         position: 'absolute', left: 0, right: 0,
-        bottom: insets.bottom + space.sm,
+        // Clear of the system gesture bar, and of the screen edge on a phone
+        // that reports no inset at all.
+        bottom: Math.max(insets.bottom, space.sm) + space.md,
         alignItems: 'center',
       }}
     >

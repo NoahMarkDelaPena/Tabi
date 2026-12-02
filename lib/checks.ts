@@ -201,7 +201,7 @@ assert.equal(describeRule({ ...monthly, every: 'week', day: 1 }), 'Every Mon');
 // The generator against the real database.
 const phone3 = makeDb();
 migrate(phone3);
-assert.equal(phone3.getFirstSync<{ user_version: number }>('PRAGMA user_version')!.user_version, 4);
+assert.equal(phone3.getFirstSync<{ user_version: number }>('PRAGMA user_version')!.user_version, 5);
 
 const rentId = uuid();
 saveRule(phone3, {
@@ -249,7 +249,7 @@ import {
 
 const bank = makeDb();
 migrate(bank);
-assert.equal(bank.getFirstSync<{ user_version: number }>('PRAGMA user_version')!.user_version, 4);
+assert.equal(bank.getFirstSync<{ user_version: number }>('PRAGMA user_version')!.user_version, 5);
 
 // An opening balance is what the account held before Tabi.
 saveAccount(bank, { id: 'seed-cash', name: 'Cash', type: 'cash', opening_minor: 500000 });
@@ -350,7 +350,7 @@ old.runSync(
 assert.equal(old.getAllSync('SELECT id FROM txns').length, 1);
 
 migrate(old);
-assert.equal(old.getFirstSync<{ user_version: number }>('PRAGMA user_version')!.user_version, 4);
+assert.equal(old.getFirstSync<{ user_version: number }>('PRAGMA user_version')!.user_version, 5);
 assert.equal(getTxn(old, 'kept')!.amount_minor, 12345, 'the old record must survive');
 assert.equal(getTxn(old, 'kept')!.transfer_group, null, 'and it is not a transfer');
 assert.equal(listTxns(old, {}).length, 1, 'and it still lists');
@@ -453,8 +453,7 @@ assert.equal(spendByCategory(spend, monthRange('2026-12'))[0].name, 'Food', 'and
 
 // --- projection, rollover, undo, signed amounts -----------------------------
 import {
-  backupAge, changePct, daysInMonth, daysSince, monthRange, parseSigned, project,
-  reminderBody, yearRange,
+  allowance, backupAge, changePct, daysInMonth, daysSince, monthRange, parseSigned, reminderBody, yearRange,
 } from './money.ts';
 import { undelete, undeleteTransfer } from './db.ts';
 
@@ -476,19 +475,23 @@ assert.equal(daysSince('2026-12-01', '2026-12-31'), 30);
 assert.equal(daysSince('2026-12-31', '2026-12-01'), -30, 'the future reads negative');
 assert.equal(daysSince('2026-12-05', '2026-12-05'), 0);
 
-// Ten days in, 1000 spent, 5000 earned: on course for 3100 by the 31st.
-const p = project('2026-12', '2026-12-10', 500000, 100000);
-assert.equal(p.per_day_minor, 10000, '100000 over ten days');
-assert.equal(p.projected_expense_minor, 310000, 'that pace across 31 days');
-assert.equal(p.end_minor, 190000);
-assert.equal(p.days_left, 21);
+// The allowance is arithmetic on what is left, so it cannot come out absurd.
+// It replaced a projection that averaged a bill dated the 16th across the
+// first three days of the month and announced a loss of 183,768.
+const share = allowance('2026-12', '2026-12-03', 4166170, 2181580);
+assert.equal(share.left_minor, 1984590);
+assert.equal(share.days_left, 29, 'today is not over, so it counts');
+assert.equal(share.per_day_minor, Math.floor(1984590 / 29));
+assert.ok(share.per_day_minor > 0, 'never a number nobody can act on');
 
-// The projection can never claim you will spend less than you already have.
-const slow = project('2026-12', '2026-12-28', 0, 100000);
-assert.ok(slow.projected_expense_minor >= 100000, 'never below what is already gone');
-// Spending more than you earn ends the month under water.
-assert.ok(project('2026-12', '2026-12-15', 100000, 200000).end_minor < 0);
-assert.equal(project('2026-12', '2026-12-31', 0, 50000).days_left, 0, 'the last day has none left');
+// Spending past your income gives nothing to spread, not a negative daily rate.
+const broke = allowance('2026-12', '2026-12-15', 100000, 250000);
+assert.equal(broke.left_minor, -150000);
+assert.equal(broke.per_day_minor, 0, 'no allowance when there is nothing left');
+
+assert.equal(allowance('2026-12', '2026-12-31', 310000, 0).days_left, 1, 'the last day still counts');
+assert.equal(allowance('2026-12', '2026-12-01', 310000, 0).days_left, 31);
+assert.equal(allowance('2026-02', '2026-02-01', 2800, 0).per_day_minor, 100, 'a short month divides by its own length');
 
 assert.equal(changePct(110, 100), 10);
 assert.equal(changePct(80, 100), -20);
@@ -777,7 +780,7 @@ import {
 
 const led = makeDb();
 migrate(led);
-assert.equal(led.getFirstSync<{ user_version: number }>('PRAGMA user_version')!.user_version, 4);
+assert.equal(led.getFirstSync<{ user_version: number }>('PRAGMA user_version')!.user_version, 5);
 
 // The sign comes from the kind, so an entry cannot disagree with itself.
 assert.equal(utangDelta('lent', 1000), 1000, 'lending means they owe you more');
@@ -1003,4 +1006,66 @@ assert.equal(accountTxns(span, spanBank).length, 1, 'a transfer shows on both si
 assert.equal(accountTxns(span, spanBank)[0].kind, 'income', 'as money arriving');
 assert.equal(accountTxns(span, 'seed-cash', 2).length, 2, 'the limit holds');
 
-console.log('ok — all checks passed (money, backup, SQL, repeats, transfers, upgrade, calendar, breakdown, projection, rollover, undo, receipts, lock, shortcuts, utang, goals, tags, splits, preview, spans, heatmap)');
+
+// --- a goal set aside on an account -----------------------------------------
+import { accountSplit } from './db.ts';
+
+const aside = makeDb();
+migrate(aside);
+assert.equal(aside.getFirstSync<{ user_version: number }>('PRAGMA user_version')!.user_version, 5);
+
+saveAccount(aside, { id: 'seed-cash', name: 'Cash', type: 'cash', opening_minor: 2000000 });
+assert.deepEqual(accountSplit(aside, 'seed-cash'), {
+  balance_minor: 2000000, set_aside_minor: 0, free_minor: 2000000,
+}, 'nothing claimed, all of it free');
+
+// Twenty thousand, with ten of it spoken for. The money does not move.
+const pot = saveGoal(aside, {
+  name: 'Savings', target_minor: 5000000, account_id: 'seed-cash',
+});
+addToGoal(aside, pot, 1000000);
+assert.deepEqual(accountSplit(aside, 'seed-cash'), {
+  balance_minor: 2000000, set_aside_minor: 1000000, free_minor: 1000000,
+}, 'ten set aside, ten free, balance untouched');
+
+// Two goals on one account add up.
+const trip2 = saveGoal(aside, { name: 'Trip', target_minor: 1000000, account_id: 'seed-cash' });
+addToGoal(aside, trip2, 250000);
+assert.equal(accountSplit(aside, 'seed-cash').set_aside_minor, 1250000);
+assert.equal(accountSplit(aside, 'seed-cash').free_minor, 750000);
+
+// A goal on no account claims nothing from anybody.
+const loose = saveGoal(aside, { name: 'Someday', target_minor: 9900000 });
+addToGoal(aside, loose, 5000000);
+assert.equal(accountSplit(aside, 'seed-cash').set_aside_minor, 1250000, 'still only the two');
+
+// Spending comes out of the balance, so what is free shrinks first.
+saveTxn(aside, {
+  id: uuid(), account_id: 'seed-cash', category_id: 'seed-food',
+  amount_minor: 500000, kind: 'expense', date: '2026-12-02', note: '',
+});
+assert.equal(accountSplit(aside, 'seed-cash').balance_minor, 1500000);
+assert.equal(accountSplit(aside, 'seed-cash').free_minor, 250000, 'the goals keep their claim');
+
+// Claiming more than is there goes negative rather than quietly clamping:
+// the screen says so in red.
+addToGoal(aside, pot, 1000000);
+assert.ok(accountSplit(aside, 'seed-cash').free_minor < 0, 'over-claimed, and it shows');
+
+// Moving a goal to another account moves the claim with it.
+saveAccount(aside, { name: 'Bank', type: 'bank', opening_minor: 3000000 });
+const asideBank = listAccounts(aside).find((a) => a.name === 'Bank')!.id;
+saveGoal(aside, { id: pot, name: 'Savings', target_minor: 5000000, account_id: asideBank });
+assert.equal(accountSplit(aside, asideBank).set_aside_minor, 2000000, 'the claim followed');
+assert.equal(accountSplit(aside, 'seed-cash').set_aside_minor, 250000, 'and left the old one');
+assert.equal(listGoals(aside).find((g) => g.id === pot)!.saved_minor, 2000000, 'the pot is intact');
+
+// It all travels.
+const phone7 = makeDb();
+migrate(phone7);
+const withGoals = parseBackup(JSON.stringify(buildBackup(readAll(aside))));
+if (!withGoals.ok) throw new Error(withGoals.error);
+upsertAll(phone7, withGoals.backup.data);
+assert.equal(accountSplit(phone7, asideBank).set_aside_minor, 2000000, 'which account too');
+
+console.log('ok — all checks passed (money, backup, SQL, repeats, transfers, upgrade, calendar, breakdown, allowance, rollover, undo, receipts, lock, shortcuts, utang, goals, tags, splits, preview, spans, heatmap, set aside)');

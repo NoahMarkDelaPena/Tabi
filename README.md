@@ -301,7 +301,13 @@ is owed back, not money gone.
 ## Goals
 
 `More → Goals`. A name, a target, an optional date, and a pot you put money
-into or take it out of. Tabi moves nothing for you; you decide what you have
+into or take it out of.
+
+A goal can also name **the account its money already sits in**. Nothing moves:
+that account then shows what is set aside and what is free, so ₱20,000 with a
+₱10,000 savings goal reads as ₱10,000 set aside and ₱10,000 free. Claim more
+than the account holds and the free figure goes negative, in red, rather than
+quietly clamping. Tabi moves nothing for you; you decide what you have
 set aside and this keeps count. ponytail: a running total, not a list of
 deposits — nobody has asked to see the history of a goal.
 
@@ -371,6 +377,22 @@ handsets. Take the plugin out of app.json if you ever need those.
 Everything here was verified with `npx expo prebuild -p android` and by
 reading the generated `gradle.properties` and `build.gradle`, rather than by
 spending cloud builds to find out.
+
+## Safe to spend
+
+Under the total on Home: what is left, divided by the days that are left,
+today included.
+
+This replaced a projection that guessed the rest of the month from the pace so
+far, and it was wrong twice over. It divided by the days that had *passed*
+while counting records dated *later* in the month, so a credit card bill due
+on the 16th was averaged across the first three days. And one lumpy bill
+wrecks a mean. Three days into December it read **"you will end the month with
+−183,768"**, which is not a number anybody can act on.
+
+An allowance cannot be absurd. It is arithmetic on what you have, not a
+forecast of what you might do — and it answers the question you actually have,
+which is how much is safe to spend today.
 
 ## Not done yet
 

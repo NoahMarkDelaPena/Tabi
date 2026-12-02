@@ -3,7 +3,8 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { useState } from 'react';
 import { Modal, Pressable, ScrollView, View } from 'react-native';
 import {
-  accountBalances, accountTxns, getAccount, getMeta, saveAccount, softDelete, undelete,
+  accountBalances, accountSplit, accountTxns, getAccount, getMeta, saveAccount,
+  softDelete, undelete,
 } from '@/lib/db';
 import { useQuery } from '@/lib/useQuery';
 import { confirm, toast } from '@/lib/feedback';
@@ -30,6 +31,8 @@ export default function Account() {
   const refresh = () => setTick((t) => t + 1);
 
   const opening = useQuery((db) => (id ? getAccount(db, id)?.opening_minor ?? 0 : 0), [id, tick]) ?? 0;
+  const split = useQuery((db) => accountSplit(db, id), [id, tick])
+    ?? { balance_minor: 0, set_aside_minor: 0, free_minor: 0 };
   const moved = (account?.balance_minor ?? 0) - opening;
 
   return (
@@ -63,6 +66,25 @@ export default function Account() {
                 </Value>
               </View>
             </View>
+            {split.set_aside_minor > 0 && (
+              <Foot>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Meta style={{ color: c.subtleFg }}>Set aside for goals</Meta>
+                  <Value>{formatMoney(split.set_aside_minor, symbol)}</Value>
+                </View>
+                <View style={{ flex: 1, gap: 2, alignItems: 'flex-end' }}>
+                  <Meta style={{ color: c.subtleFg }}>Free</Meta>
+                  <Value style={{ color: split.free_minor < 0 ? c.destructive : c.success }}>
+                    {formatMoney(split.free_minor, symbol)}
+                  </Value>
+                </View>
+              </Foot>
+            )}
+            {split.free_minor < 0 && (
+              <Label style={{ color: c.destructive, marginTop: space.sm }}>
+                Your goals claim more than this account holds.
+              </Label>
+            )}
             <Foot>
               <Meta style={{ color: c.subtleFg }}>
                 {rows.length} {rows.length === 1 ? 'record' : 'records'}

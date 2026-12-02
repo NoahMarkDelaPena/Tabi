@@ -1,18 +1,24 @@
 import { useSQLiteContext } from 'expo-sqlite';
 import { useState } from 'react';
 import { Modal, Pressable, ScrollView, View } from 'react-native';
-import { addToGoal, getMeta, listGoals, saveGoal, softDelete, type Goal } from '@/lib/db';
+import {
+  addToGoal, getMeta, listAccounts, listGoals, saveGoal, softDelete, type Goal,
+} from '@/lib/db';
 import { useQuery } from '@/lib/useQuery';
 import { DatePicker } from '@/lib/Calendar';
 import { confirm, toast } from '@/lib/feedback';
 import { formatDate, formatMoney, parseAmount, toInput, todayIso } from '@/lib/money';
 import { radius, space, type, useColors } from '@/lib/theme';
 import {
-  Button, Card, Divider, Empty, Enter, Foot, Input, Label, Meta, Num, Progress,
-  SectionTitle, Title, Value,
+  Button, Card, Chip, Divider, Empty, Enter, Foot, Input, Label, Meta, Num,
+  Progress, SectionTitle, Title, Value,
 } from '@/lib/ui';
 
-type Draft = { id?: string; name: string; target: string; due: string | null };
+type Draft = {
+  id?: string; name: string; target: string; due: string | null;
+  /** Which account this money is already sitting in. */
+  accountId: string | null;
+};
 
 export default function Goals() {
   const c = useColors();
@@ -24,6 +30,7 @@ export default function Goals() {
 
   const symbol = useQuery((db) => getMeta(db, 'currency', '₱')) ?? '₱';
   const goals = useQuery((db) => listGoals(db), [tick]) ?? [];
+  const accounts = useQuery((db) => listAccounts(db), [tick]) ?? [];
   const refresh = () => setTick((t) => t + 1);
 
   const saved = goals.reduce((n, g) => n + g.saved_minor, 0);
@@ -33,7 +40,10 @@ export default function Goals() {
     if (!draft) return;
     const minor = parseAmount(draft.target);
     if (!minor || !draft.name.trim()) return;
-    saveGoal(db, { id: draft.id, name: draft.name, target_minor: minor, due: draft.due });
+    saveGoal(db, {
+      id: draft.id, name: draft.name, target_minor: minor,
+      due: draft.due, account_id: draft.accountId,
+    });
     setDraft(null);
     refresh();
     toast(draft.id ? 'Goal saved' : `${draft.name.trim()} added`);
@@ -95,7 +105,8 @@ export default function Goals() {
                     <View style={{ paddingVertical: 12, gap: 9 }}>
                       <Pressable
                         onPress={() => setDraft({
-                          id: g.id, name: g.name, target: toInput(g.target_minor), due: g.due,
+                          id: g.id, name: g.name, target: toInput(g.target_minor),
+                          due: g.due, accountId: g.account_id,
                         })}
                         onLongPress={() => confirm({
                           title: `Delete ${g.name}?`,
@@ -118,6 +129,9 @@ export default function Goals() {
                         </View>
                         <Meta style={{ color: c.subtleFg }}>
                           {done ? 'reached' : `of ${formatMoney(g.target_minor, symbol)}`}
+                          {g.account_id
+                            ? ` · in ${accounts.find((a) => a.id === g.account_id)?.name ?? 'an account'}`
+                            : ''}
                           {g.due ? ` · by ${formatDate(g.due)}` : ''}
                         </Meta>
                       </Pressable>
@@ -152,7 +166,9 @@ export default function Goals() {
         <Button
           title="Add a goal"
           icon="add"
-          onPress={() => setDraft({ name: '', target: '', due: null })}
+          onPress={() => setDraft({
+            name: '', target: '', due: null, accountId: accounts[0]?.id ?? null,
+          })}
         />
       </ScrollView>
 
@@ -178,6 +194,28 @@ export default function Goals() {
                 onChangeText={(target) => setDraft((d) => (d ? { ...d, target } : d))}
                 style={[type.num, { fontSize: 20 }]}
               />
+              {accounts.length > 0 && (
+                <View style={{ gap: space.sm }}>
+                  <Meta style={{ color: c.subtleFg }}>Where the money already sits</Meta>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
+                    {accounts.map((a) => (
+                      <Chip
+                        key={a.id}
+                        label={a.name}
+                        on={draft?.accountId === a.id}
+                        onPress={() => setDraft((d) => (d ? {
+                          ...d, accountId: d.accountId === a.id ? null : a.id,
+                        } : d))}
+                      />
+                    ))}
+                  </View>
+                  <Label>
+                    The money does not move. That account will show this much as set
+                    aside, and the rest as free.
+                  </Label>
+                </View>
+              )}
+
               <Pressable
                 onPress={() => setPicking(true)}
                 style={({ pressed }) => ({

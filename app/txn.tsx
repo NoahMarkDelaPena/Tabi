@@ -1,8 +1,12 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import {
+  KeyboardAvoidingView, Modal, Pressable, ScrollView, Text, TextInput, View,
+
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   commonAmounts, deleteSplit, deleteTransfer, getMeta, getSplit, getTransfer,
   getTxn, guessCategory, lastUsedCategory, listAccounts, listTags, saveSplit,
@@ -26,6 +30,8 @@ export default function TxnScreen() {
   const router = useRouter();
   // 'copy' prefills a new record from an old one: you buy the same things.
   const { id, copy } = useLocalSearchParams<{ id?: string; copy?: string }>();
+  const insets = useSafeAreaInsets();
+  const scroller = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   const [mode, setMode] = useState<Mode>('expense');
   const [amount, setAmount] = useState('');
@@ -243,7 +249,7 @@ export default function TxnScreen() {
   return (
     <KeyboardAvoidingView
       style={{ flex: 1, backgroundColor: c.background }}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior="padding"
     >
       {/* The bar and the amount stay put. Only the fields below them scroll,
           so the keyboard never hides what you are typing. */}
@@ -285,8 +291,11 @@ export default function TxnScreen() {
       </View>
 
       <ScrollView
-        contentContainerStyle={{ paddingHorizontal: space.lg, gap: space.lg, paddingBottom: space.lg }}
+        ref={scroller}
+        contentContainerStyle={{ paddingHorizontal: space.lg, gap: space.lg, paddingBottom: space.xxl }}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="interactive"
+        automaticallyAdjustKeyboardInsets
         showsVerticalScrollIndicator={false}
       >
         <Segmented<Mode>
@@ -474,7 +483,14 @@ export default function TxnScreen() {
 
         <View>
           <SectionTitle>Note</SectionTitle>
-          <Input value={note} onChangeText={setNote} placeholder="What was it for?" returnKeyType="done" />
+          <Input
+            value={note}
+            onChangeText={setNote}
+            placeholder="What was it for?"
+            returnKeyType="done"
+            // The note is the last field. Bring it up with the keyboard.
+            onFocus={() => setTimeout(() => scroller.current?.scrollToEnd({ animated: true }), 120)}
+          />
         </View>
 
         {/* Tags cut across categories: one trip, one project, one person. */}
@@ -556,7 +572,8 @@ export default function TxnScreen() {
 
       {/* Pinned, so Save is reachable with the keyboard up. */}
       <View style={{
-        paddingHorizontal: space.lg, paddingTop: space.md, paddingBottom: space.lg,
+        paddingHorizontal: space.lg, paddingTop: space.md,
+        paddingBottom: Math.max(insets.bottom, space.sm) + space.md,
         backgroundColor: c.background,
       }}>
         <Button

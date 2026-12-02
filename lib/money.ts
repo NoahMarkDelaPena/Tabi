@@ -99,41 +99,6 @@ export function daysSince(iso: string, today: string): number {
   return Math.round((b - a) / 86400000);
 }
 
-export type Projection = {
-  /** What you are on course to spend by the last day of the month. */
-  projected_expense_minor: number;
-  /** Income so far, less that. Can be negative. */
-  end_minor: number;
-  /** The average day so far. */
-  per_day_minor: number;
-  days_left: number;
-};
-
-/**
- * Where this month is heading, from the pace so far.
- *
- * ponytail: a straight average, not a trend line. Rent lands on day one and
- * would make day two look catastrophic, so the first few days of a month are
- * always wrong — which is why the screen hides it until day three.
- */
-export function project(
-  month: string,
-  today: string,
-  income_minor: number,
-  expense_minor: number,
-): Projection {
-  const total = daysInMonth(month);
-  const elapsed = Math.min(Math.max(Number(today.slice(-2)), 1), total);
-  const per_day_minor = Math.round(expense_minor / elapsed);
-  const projected_expense_minor = Math.max(expense_minor, per_day_minor * total);
-  return {
-    per_day_minor,
-    days_left: total - elapsed,
-    projected_expense_minor,
-    end_minor: income_minor - projected_expense_minor,
-  };
-}
-
 /** "12% more than last month". Null when there is nothing to compare with. */
 export function changePct(now_minor: number, before_minor: number): number | null {
   if (before_minor <= 0) return null;
@@ -173,4 +138,45 @@ export const yearOf = (iso: string) => iso.slice(0, 4);
 
 export function shiftYear(year: string, step: number): string {
   return String(Number(year) + step);
+}
+
+export type Allowance = {
+  /** Income less everything spent, including bills dated later this month. */
+  left_minor: number;
+  /** Today counts: it is not over yet. */
+  days_left: number;
+  /** What you can spend each remaining day and still break even. */
+  per_day_minor: number;
+};
+
+/**
+ * What is left, spread over the days that are left.
+ *
+ * This replaced a projection that guessed the rest of the month from the pace
+ * so far, and it was wrong twice over. It divided by the days that had passed
+ * while counting records dated later in the month, so a credit card bill due
+ * on the 16th was being averaged across the first three days. And one lumpy
+ * bill wrecks a mean: three days in, that read "you will end the month with
+ * −183,768", which is not a number anybody can act on.
+ *
+ * ponytail: an allowance cannot be absurd. It is arithmetic on what you have,
+ * not a forecast of what you might do, and it is the number you actually want
+ * — how much is safe to spend today.
+ */
+export function allowance(
+  month: string,
+  today: string,
+  income_minor: number,
+  expense_minor: number,
+): Allowance {
+  const total = daysInMonth(month);
+  const elapsed = Math.min(Math.max(Number(today.slice(-2)), 1), total);
+  const days_left = total - elapsed + 1;
+  const left_minor = income_minor - expense_minor;
+  return {
+    left_minor,
+    days_left,
+    // Round down: an allowance that overshoots is not an allowance.
+    per_day_minor: left_minor > 0 ? Math.floor(left_minor / days_left) : 0,
+  };
 }
