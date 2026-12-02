@@ -4,12 +4,13 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import {
-  deleteTransfer, getMeta, getTransfer, getTxn, lastUsedCategory, listAccounts,
+  deleteTransfer, getMeta, getTransfer, getTxn, guessCategory, lastUsedCategory, listAccounts,
   listCategories, saveTransfer, saveTxn, softDelete, undelete, undeleteTransfer,
   uuid, type Kind,
 } from '@/lib/db';
 import { useQuery } from '@/lib/useQuery';
 import { DatePicker } from '@/lib/Calendar';
+import { scanReceipt } from '@/lib/scan';
 import { confirm, toast } from '@/lib/feedback';
 import { formatDate, parseAmount, toInput, todayIso } from '@/lib/money';
 import { radius, space, type, useColors } from '@/lib/theme';
@@ -32,6 +33,7 @@ export default function TxnScreen() {
   const [note, setNote] = useState('');
   const [group, setGroup] = useState<string | null>(null);
   const [pickingDate, setPickingDate] = useState(false);
+  const [scanning, setScanning] = useState(false);
 
   const kind: Kind = mode === 'transfer' ? 'expense' : mode;
   const symbol = useQuery((db) => getMeta(db, 'currency', '₱')) ?? '₱';
@@ -107,6 +109,51 @@ export default function TxnScreen() {
       toast(id ? 'Record saved' : kind === 'income' ? 'Income added' : 'Expense added');
     }
     router.back();
+  }
+
+  const PROBLEM: Record<string, [string, string]> = {
+    denied: ['No camera access', 'Allow it in your phone settings.'],
+    unavailable: ['Scanning needs the installed app', 'It cannot work inside Expo Go.'],
+    unreadable: ['Could not read that', 'Try again with more light, straight on.'],
+  };
+
+  async function scan(source: 'camera' | 'library') {
+    setScanning(true);
+    try {
+      const result = await scanReceipt(source);
+      if (!result.ok) {
+        const problem = PROBLEM[result.reason];
+        if (problem) toast(problem[0], problem[1], 'warn');
+        return;
+      }
+      // Fill it in, never save it. The receipt suggests, you decide.
+      const { amount_minor, date: onReceipt, merchant } = result.receipt;
+      const filled: string[] = [];
+      if (amount_minor) { setAmount(toInput(amount_minor)); filled.push('amount'); }
+      if (onReceipt) { setDate(onReceipt); filled.push('date'); }
+      const guess = guessCategory(db, merchant);
+      if (guess) { setCategoryId(guess); filled.push('category'); }
+
+      if (!filled.length) {
+        toast('Nothing readable there', 'Fill it in by hand.', 'warn');
+      } else {
+        toast(merchant ? `Read ${merchant}` : 'Receipt read', `Check the ${filled.join(' and ')}.`);
+      }
+    } finally {
+      setScanning(false);
+    }
+  }
+
+  function askToScan() {
+    confirm({
+      title: 'Scan a receipt',
+      message: 'Tabi reads the total, the date and the shop, then throws the picture away.',
+      actions: [
+        { label: 'Take a photo', onPress: () => scan('camera') },
+        { label: 'Pick a photo', onPress: () => scan('library') },
+        { label: 'Cancel', cancel: true },
+      ],
+    });
   }
 
   function remove() {
@@ -194,6 +241,24 @@ export default function TxnScreen() {
             ...(accounts.length > 1 ? [{ value: 'transfer' as Mode, label: 'Transfer' }] : []),
           ]}
         />
+
+        {!transfer && (
+          <Pressable
+            onPress={askToScan}
+            disabled={scanning}
+            style={({ pressed }) => ({
+              flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+              gap: space.sm, paddingVertical: 13,
+              borderRadius: radius.md, backgroundColor: c.fill,
+              opacity: scanning ? 0.5 : pressed ? 0.6 : 1,
+            })}
+          >
+            <Ionicons name="scan-outline" size={19} color={c.fg} />
+            <Text style={[type.strong, { color: c.fg }]}>
+              {scanning ? 'Reading…' : 'Scan a receipt'}
+            </Text>
+          </Pressable>
+        )}
 
         {transfer ? (
           <Enter delay={40}>

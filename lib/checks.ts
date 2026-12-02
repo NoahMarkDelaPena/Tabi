@@ -563,4 +563,99 @@ assert.equal(backupAge('2026-11-10', '2026-12-10'), 30);
 assert.match(reminderBody('', '2026-12-10'), /never exported/);
 assert.match(reminderBody('2026-11-10', '2026-12-10'), /30 days old/);
 
-console.log('ok — all checks passed (money, backup, SQL, repeating, transfers, upgrade, calendar, breakdown, projection, rollover, undo)');
+
+// --- reading a receipt ------------------------------------------------------
+import { findAmount, findDate, findMerchant, moneyIn, parseReceipt } from './receipt.ts';
+
+const TODAY = '2026-12-10';
+
+// A supermarket receipt, with the trap: CASH is bigger than TOTAL.
+const grocery = `
+SUPER8 GROCERY WAREHOUSE
+123 Rizal Ave, Makati City
+VAT REG TIN 005-123-456-000
+OFFICIAL RECEIPT
+12/04/2026  14:32
+------------------------------
+RICE 5KG            1 x 285.00
+EGGS TRAY           2 x  95.00
+COOKING OIL 1L      1 x 142.50
+------------------------------
+SUBTOTAL                617.50
+VATABLE SALES           551.34
+VAT 12%                  66.16
+TOTAL                   617.50
+CASH                  1,000.00
+CHANGE                  382.50
+THANK YOU COME AGAIN
+`;
+const rGrocery = parseReceipt(grocery, TODAY);
+assert.equal(rGrocery.amount_minor, 61750, 'TOTAL wins, not CASH and not CHANGE');
+assert.equal(rGrocery.date, '2026-12-04', 'MM/DD/YYYY, the usual order here');
+assert.equal(rGrocery.merchant, 'SUPER8 GROCERY WAREHOUSE', 'the shop, not "OFFICIAL RECEIPT"');
+
+// A restaurant bill: GRAND TOTAL outranks a plain TOTAL above it.
+const diner = [
+  'MANG INASAL',
+  'SM North EDSA',
+  'Date: Dec 8, 2026',
+  'Chicken BBQ           189.00',
+  'Extra Rice             25.00',
+  'TOTAL                 214.00',
+  'SERVICE CHARGE         21.40',
+  'GRAND TOTAL           235.40',
+];
+const rDiner = parseReceipt(diner, TODAY);
+assert.equal(rDiner.amount_minor, 23540, 'GRAND TOTAL outranks TOTAL');
+assert.equal(rDiner.date, '2026-12-08', 'a written month works');
+assert.equal(rDiner.merchant, 'MANG INASAL');
+
+// AMOUNT DUE, a thousands separator, and a day above 12 forcing DD/MM.
+const bill = [
+  'MERALCO',
+  'Statement Date 28/11/2026',
+  'Previous Balance        0.00',
+  'AMOUNT DUE          3,247.85',
+];
+const rBill = parseReceipt(bill, TODAY);
+assert.equal(rBill.amount_minor, 324785, 'commas are read, not dropped');
+assert.equal(rBill.date, '2026-11-28', 'a first number above 12 can only be a day');
+
+// No total line anywhere: fall back to the largest properly formed amount.
+assert.equal(findAmount(['SARI SARI STORE', 'Softdrinks 35.00', 'Bread 60.00']), 6000);
+// But a bare integer with no centavos is a quantity, not money.
+assert.equal(findAmount(['QTY 3', 'ITEM 7']), null, 'bare counts are not amounts');
+assert.equal(findAmount([]), null);
+
+// Money parsing on its own.
+assert.deepEqual(moneyIn('TOTAL 1,234.50').map((m) => m.minor), [123450]);
+assert.deepEqual(moneyIn('TOTAL 0.99').map((m) => m.minor), [99]);
+assert.deepEqual(moneyIn('P 45.00').map((m) => m.minor), [4500]);
+assert.equal(moneyIn('TIN 005-123-456-000').length, 0, 'an id is not money');
+assert.equal(moneyIn('14:32').length, 0, 'a time is not money');
+assert.equal(moneyIn('TOTAL 0.00').length, 0, 'zero is not an amount');
+
+// Dates that must be refused rather than guessed at.
+assert.equal(findDate(['Date: 12/25/2099'], TODAY), null, 'the future is a misread');
+assert.equal(findDate(['Date: 02/30/2026'], TODAY), null, 'February has no 30th');
+assert.equal(findDate(['Date: 13/13/2026'], TODAY), null, 'no such month or day');
+assert.equal(findDate(['no date here'], TODAY), null);
+assert.equal(findDate(['2026-12-04'], TODAY), '2026-12-04');
+assert.equal(findDate(['Dec 4, 2026'], TODAY), '2026-12-04');
+assert.equal(findDate(['04/12/26'], TODAY), '2026-04-12', 'a two digit year is this century');
+
+// The shop name.
+assert.equal(findMerchant(['OFFICIAL RECEIPT', '7-ELEVEN', 'Makati']), '7-ELEVEN');
+assert.equal(findMerchant(['1234567890', '====', 'JOLLIBEE']), 'JOLLIBEE');
+assert.equal(findMerchant(['**', '123', '-']), null, 'nothing that could be a name');
+
+// Nothing readable at all must not throw, and must not invent anything.
+const empty = parseReceipt('', TODAY);
+assert.equal(empty.amount_minor, null);
+assert.equal(empty.date, null);
+assert.equal(empty.merchant, null);
+const noise = parseReceipt('~~~~\n####\n....', TODAY);
+assert.equal(noise.amount_minor, null);
+assert.equal(noise.merchant, null);
+
+console.log('ok — all checks passed (money, backup, SQL, repeating, transfers, upgrade, calendar, breakdown, projection, rollover, undo, receipts)');

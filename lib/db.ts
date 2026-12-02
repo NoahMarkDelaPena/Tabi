@@ -178,6 +178,28 @@ export function saveAccount(db: SQLiteDatabase, a: {
   );
 }
 
+/**
+ * The category you gave this shop last time. A receipt knows the name of the
+ * shop, and you have almost certainly logged it before.
+ */
+export function guessCategory(db: SQLiteDatabase, merchant: string | null): string | null {
+  if (!merchant) return null;
+  // The whole name first, then the first word: a note saying "Super8" should
+  // still match a receipt headed "SUPER8 GROCERY WAREHOUSE".
+  const tries = [merchant, merchant.split(/\s+/)[0]].filter((t) => t.length >= 3);
+  for (const text of tries) {
+    const row = db.getFirstSync<{ category_id: string }>(
+      `SELECT category_id FROM txns
+       WHERE deleted = 0 AND transfer_group IS NULL AND category_id IS NOT NULL
+         AND note LIKE ?
+       ORDER BY date DESC, updated_at DESC LIMIT 1`,
+      [`%${text}%`],
+    );
+    if (row?.category_id) return row.category_id;
+  }
+  return null;
+}
+
 /** The category you used last for this kind. The add screen starts there. */
 export const lastUsedCategory = (db: SQLiteDatabase, kind: Kind): string | null =>
   db.getFirstSync<{ category_id: string }>(

@@ -44,6 +44,13 @@
             "backgroundColor": "#0A0A0A"
           }
         }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Tabi reads a receipt from a photo, then throws the photo away.",
+          "cameraPermission": "Tabi reads the total from a receipt, then throws the photo away."
+        }
       ]
     ],
     "extra": {

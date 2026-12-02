@@ -214,8 +214,38 @@ Every delete offers Undo in the toast for five seconds. A delete has always
 been a flag on a row that stays, so undo is that flag back — records,
 transfers (both halves), categories and accounts.
 
+## Scanning a receipt
+
+On the add screen, **Scan a receipt**. Tabi reads the total, the date and the
+shop, fills those three fields in, and **throws the picture away**. You still
+press Save — the receipt suggests, it never decides.
+
+The recognition runs on the phone: ML Kit on Android, Vision on iOS. No image
+leaves the device. A cloud OCR service would mean posting a photo of your
+shopping to someone else, and it would not work with no reception either.
+
+Because the photo is discarded, this costs nothing in storage and nothing in
+the backup file. That is why it is here and attachments are not.
+
+| What it reads | How well |
+|---|---|
+| The total | Reliable. `TOTAL` beats a plain number and `GRAND TOTAL` beats `TOTAL`, while `CASH`, `CHANGE`, `SUBTOTAL` and `VAT` lines are ignored — on a receipt the largest number is usually the cash you handed over. |
+| The date | Good. Handles `YYYY-MM-DD`, slashes and written months, prefers month-first, and refuses a date in the future or one that never existed. |
+| The shop | Good enough to guess the category, by matching the name against what you logged before. |
+| Line items | Not attempted. |
+
+All of that is `lib/receipt.ts`, a pure function with no expo imports, tested
+against whole receipts in `npm test` — including the case where the cash
+handed over is larger than the total. The camera and the OCR module are the
+easy half.
+
+Scanning needs the installed app. Inside Expo Go the native module is missing
+and the button says so.
+
 ## Not done yet
 
-Receipt photos. Rollover only looks one month back. An opening balance cannot be
+Receipt photos. Rollover only looks one month back. The OCR module uses the old React Native
+bridge and is untested on the New Architecture — if scanning ever breaks on a
+future SDK, that is the first place to look. An opening balance cannot be
 negative yet, so a credit card with debt needs a workaround.
 The currency symbol does not travel in the backup file.
