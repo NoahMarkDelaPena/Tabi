@@ -310,27 +310,43 @@ Renaming, the opening balance and deleting all live there now.
 
 ## Size
 
-An APK is universal by default, so every native library ships four times over:
-`arm64-v8a`, `armeabi-v7a`, `x86` and `x86_64`. React Native, Hermes, SQLite
-and the ML Kit text models are all native, so that is most of the download.
+The first attempt at this made the APK *bigger* — 130 MB to 138 MB. Two
+reasons, both worth knowing.
 
-| Lever | Where |
-|---|---|
-| arm64-v8a only | `plugins/withArm64Only.js` |
-| ProGuard and resource shrinking | `expo-build-properties` in app.json |
-| One icon font, not nineteen | `import Ionicons from '@expo/vector-icons/Ionicons'` |
+**The ABI filter did nothing on its own.** An APK is universal by default, so
+every native library ships four times: `arm64-v8a`, `armeabi-v7a`, `x86`,
+`x86_64`. Putting `ndk { abiFilters "arm64-v8a" }` in build.gradle changed
+what got *packaged*, but React Native decides what it *compiles* from
+`reactNativeArchitectures` in gradle.properties, which still listed all four.
+`plugins/withArm64Only.js` now sets both. The filter still earns its keep: it
+also drops prebuilt `.so` files arriving inside dependency AARs, which the
+property does not touch.
 
-That last one halved the JavaScript bundle, 7.8 MB to 3.9 MB. The barrel
-import pulls in every icon family's font file; the direct one does not.
+**The real weight was five OCR language models.**
+`@react-native-ml-kit/text-recognition` pulls in Latin, Chinese, Devanagari,
+Japanese and Korean, each tens of megabytes. They cannot simply be excluded in
+Gradle because the module's Java imports all five. `patches/` strips the four
+this app will never ask for — four imports and four `switch` cases, which is
+the whole of it — and `patch-package` reapplies it on install, including in
+the cloud.
+
+| Lever | Where | Effect |
+|---|---|---|
+| One OCR model, not five | `patches/` | the big one |
+| arm64-v8a only | `plugins/withArm64Only.js` | both halves needed |
+| Minify and shrink resources | `expo-build-properties` in app.json | modest |
+| One icon font, not nineteen | `@expo/vector-icons/Ionicons` | 7.8 MB → 3.9 MB of JS |
+
+The icon one is worth remembering: `import { Ionicons } from '@expo/vector-icons'`
+pulls the barrel, which drags in every family's font file. The subpath import
+does not, and it halved the JavaScript bundle.
 
 Dropping the other ABIs means no emulator build and nothing for 32-bit
 handsets. Take the plugin out of app.json if you ever need those.
 
-**Still unresolved:** `@react-native-ml-kit/text-recognition` pulls in five
-on-device models — Latin, Chinese, Devanagari, Japanese and Korean — and its
-Java references all five, so the four you will never use cannot simply be
-excluded in Gradle. They are tens of megabytes. Patching the module is the
-next move if the size still matters.
+Everything here was verified with `npx expo prebuild -p android` and by
+reading the generated `gradle.properties` and `build.gradle`, rather than by
+spending cloud builds to find out.
 
 ## Not done yet
 

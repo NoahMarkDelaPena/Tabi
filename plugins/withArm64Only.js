@@ -1,24 +1,45 @@
-const { withAppBuildGradle } = require('expo/config-plugins');
+const { withAppBuildGradle, withGradleProperties } = require('expo/config-plugins');
 
 /**
- * Build native code for arm64-v8a only.
+ * Build and ship native code for arm64-v8a only.
  *
- * An APK is universal by default, so every native library ships four times:
- * arm64-v8a, armeabi-v7a, x86 and x86_64. React Native, Hermes, SQLite and the
- * ML Kit text models are all native, so that is most of the download.
+ * An APK is universal by default, so every native library goes in four times:
+ * arm64-v8a, armeabi-v7a, x86 and x86_64.
+ *
+ * It takes both halves of this to work. `reactNativeArchitectures` in
+ * gradle.properties decides what React Native actually *compiles* — on its own
+ * the abiFilters below only changed what was packaged, which is why the first
+ * attempt did nothing. `abiFilters` still earns its place: it also drops the
+ * prebuilt .so files that arrive inside dependency AARs, which the property
+ * does not touch.
  *
  * arm64-v8a is every Android phone sold since about 2017. What this drops is
- * emulators (x86) and 32-bit handsets (armeabi-v7a). For an app you install on
- * your own phone that is a trade worth making; if you ever need an emulator
- * build, take this plugin out of app.json.
+ * emulators (x86) and 32-bit handsets. Take the plugin out of app.json if you
+ * ever need one of those.
  */
-module.exports = function withArm64Only(config) {
+function withArchitectures(config) {
+  return withGradleProperties(config, (cfg) => {
+    cfg.modResults = cfg.modResults.filter(
+      (item) => !(item.type === 'property' && item.key === 'reactNativeArchitectures'),
+    );
+    cfg.modResults.push({
+      type: 'property',
+      key: 'reactNativeArchitectures',
+      value: 'arm64-v8a',
+    });
+    return cfg;
+  });
+}
+
+function withAbiFilter(config) {
   return withAppBuildGradle(config, (cfg) => {
-    if (cfg.modResults.language !== 'groovy') return cfg;
+    if (cfg.modResults.language !== 'groovy') {
+      throw new Error('withArm64Only: build.gradle is not groovy, so the ABI filter was skipped.');
+    }
     if (cfg.modResults.contents.includes('TABI_ABI_FILTER')) return cfg;
 
-    // Put it inside defaultConfig, which every Android build block has.
-    cfg.modResults.contents = cfg.modResults.contents.replace(
+    const before = cfg.modResults.contents;
+    cfg.modResults.contents = before.replace(
       /defaultConfig\s*{/,
       `defaultConfig {
         // TABI_ABI_FILTER — see plugins/withArm64Only.js
@@ -26,6 +47,11 @@ module.exports = function withArm64Only(config) {
             abiFilters "arm64-v8a"
         }`,
     );
+    if (cfg.modResults.contents === before) {
+      throw new Error('withArm64Only: no defaultConfig block to put the ABI filter in.');
+    }
     return cfg;
   });
-};
+}
+
+module.exports = (config) => withAbiFilter(withArchitectures(config));
