@@ -181,8 +181,22 @@ A transfer changes two balances, but it is not income and it is not an expense,
 so it is left out of every month total and out of every budget. It is edited by
 deleting it and writing it again.
 
+## Where it went
+
+Tap `See where it went` under the total on Home. One row per category for
+the month, biggest first, with its share and how many records it holds.
+Toggle between what you spent and what you earned.
+
+Each bar is measured against the biggest category, not against the total, so
+the small ones stay readable instead of all sitting flat near zero.
+
+Transfers are left out: they moved money, they did not spend it. Records with
+no category fall into one bucket of their own rather than vanishing, and the
+rows always add up to the month total.
+
 ## Not done yet
 
-Receipt photos, reports, reminders, an app lock. An opening balance cannot be
+Receipt photos, reminders, an app lock. Tapping a category in the breakdown
+does not yet open its records. An opening balance cannot be
 negative yet, so a credit card with debt needs a workaround.
 The currency symbol does not travel in the backup file.

@@ -387,4 +387,62 @@ for (const iso of monthGrid('2027-08')) {
   if (iso) assert.equal(iso.slice(0, 7), '2027-08');
 }
 
-console.log('ok — all checks passed (money, backup, SQL, repeating, transfers, upgrade, calendar)');
+
+// --- where it went ----------------------------------------------------------
+import { spendByCategory } from './db.ts';
+
+const spend = makeDb();
+migrate(spend);
+saveAccount(spend, { name: 'Bank', type: 'bank', opening_minor: 0 });
+const otherAcct = listAccounts(spend).find((a) => a.name === 'Bank')!.id;
+
+const put = (cat: string | null, amount: number, kind: 'expense' | 'income', date = '2026-12-04') =>
+  saveTxn(spend, {
+    id: uuid(), account_id: 'seed-cash', category_id: cat,
+    amount_minor: amount, kind, date, note: '',
+  });
+
+put('seed-food', 30000, 'expense');
+put('seed-food', 20000, 'expense');
+put('seed-bills', 150000, 'expense');
+put(null, 500, 'expense');
+put('seed-salary', 4000000, 'income');
+put('seed-food', 99999, 'expense', '2026-11-04'); // another month
+saveTransfer(spend, {
+  from_id: 'seed-cash', to_id: otherAcct, amount_minor: 777000,
+  date: '2026-12-05', note: 'moved, not spent',
+});
+
+const went = spendByCategory(spend, '2026-12');
+assert.equal(went.length, 3, 'three expense buckets this month');
+assert.deepEqual(went.map((r) => r.name), ['Bills', 'Food', 'No category'], 'biggest first');
+assert.equal(went[0].total_minor, 150000);
+assert.equal(went[1].total_minor, 50000, 'the two Food records add up');
+assert.equal(went[1].count, 2);
+assert.equal(went[2].category_id, null, 'records with no category get their own bucket');
+assert.equal(went[2].name, 'No category');
+assert.equal(
+  went.reduce((n, r) => n + r.total_minor, 0),
+  monthTotals(spend, '2026-12').expense,
+  'the breakdown must add up to the month total',
+);
+
+// A transfer moved money between your own accounts. It is not spending.
+assert.ok(!went.some((r) => r.total_minor === 777000), 'a transfer must not appear');
+
+// Income is the same query, the other way round.
+const earned = spendByCategory(spend, '2026-12', 'income');
+assert.equal(earned.length, 1);
+assert.equal(earned[0].name, 'Salary');
+assert.equal(earned[0].total_minor, 4000000);
+
+// Other months, and a deleted record.
+assert.equal(spendByCategory(spend, '2026-11')[0].total_minor, 99999, 'November stands alone');
+assert.equal(spendByCategory(spend, '2026-10').length, 0, 'an empty month is empty');
+
+const doomed = listTxns(spend, { month: '2026-12' }).find((t) => t.amount_minor === 150000)!;
+softDelete(spend, 'txns', doomed.id);
+assert.equal(spendByCategory(spend, '2026-12').length, 2, 'a deleted record leaves the breakdown');
+assert.equal(spendByCategory(spend, '2026-12')[0].name, 'Food', 'and the order follows');
+
+console.log('ok — all checks passed (money, backup, SQL, repeating, transfers, upgrade, calendar, breakdown)');

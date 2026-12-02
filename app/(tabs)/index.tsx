@@ -58,6 +58,18 @@ export default function Home() {
             <NumberFlow value={formatMoney(expense, symbol)} size={48} />
             <Text style={[type.title, { color: c.subtleFg, marginBottom: 10 }]}>/m</Text>
           </View>
+
+          <Pressable
+            onPress={() => router.push('/report')}
+            hitSlop={10}
+            style={({ pressed }) => ({
+              flexDirection: 'row', alignItems: 'center', gap: 2,
+              marginTop: space.sm, opacity: pressed ? 0.55 : 1,
+            })}
+          >
+            <Meta style={{ color: c.fg }}>See where it went</Meta>
+            <Ionicons name="chevron-forward" size={14} color={c.fg} />
+          </Pressable>
         </Enter>
 
         <Enter delay={80}>

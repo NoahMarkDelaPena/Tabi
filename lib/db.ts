@@ -255,6 +255,36 @@ export function monthTotals(db: SQLiteDatabase, month: string) {
   return row ?? { expense: 0, income: 0 };
 }
 
+export type SpendRow = {
+  category_id: string | null;
+  name: string;
+  icon: string | null;
+  total_minor: number;
+  count: number;
+};
+
+/**
+ * Where the month went: one row per category, biggest first.
+ * Transfers are left out — they moved money, they did not spend it. Records
+ * with no category fall into one bucket of their own rather than vanishing.
+ */
+export function spendByCategory(db: SQLiteDatabase, month: string, kind: Kind = 'expense'): SpendRow[] {
+  return db.getAllSync<SpendRow>(
+    `SELECT t.category_id AS category_id,
+            COALESCE(c.name, 'No category') AS name,
+            c.icon AS icon,
+            SUM(t.amount_minor) AS total_minor,
+            COUNT(*) AS count
+     FROM txns t
+     LEFT JOIN categories c ON c.id = t.category_id
+     WHERE t.deleted = 0 AND t.transfer_group IS NULL
+       AND t.kind = ? AND t.date LIKE ?
+     GROUP BY t.category_id
+     ORDER BY total_minor DESC, name`,
+    [kind, `${month}-%`],
+  );
+}
+
 export type BudgetRow = {
   category_id: string; name: string; icon: string;
   amount_minor: number; spent_minor: number; budget_id: string | null;
