@@ -1,6 +1,7 @@
 import TextRecognition from '@react-native-ml-kit/text-recognition';
 import { File } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
+import { withoutLocking } from './away';
 import { parseReceipt, type Receipt } from './receipt';
 
 /**
@@ -20,14 +21,16 @@ export type ScanResult =
   | { ok: false; reason: 'cancelled' | 'denied' | 'unavailable' | 'unreadable' };
 
 export async function scanReceipt(source: 'camera' | 'library'): Promise<ScanResult> {
-  const permission = source === 'camera'
-    ? await ImagePicker.requestCameraPermissionsAsync()
-    : await ImagePicker.requestMediaLibraryPermissionsAsync();
+  const permission = await withoutLocking(() => (source === 'camera'
+    ? ImagePicker.requestCameraPermissionsAsync()
+    : ImagePicker.requestMediaLibraryPermissionsAsync()));
   if (!permission.granted) return { ok: false, reason: 'denied' };
 
-  const picked = source === 'camera'
-    ? await ImagePicker.launchCameraAsync({ quality: 1, exif: false })
-    : await ImagePicker.launchImageLibraryAsync({ quality: 1, exif: false });
+  // The camera is another app, so Tabi goes to the background here. Without
+  // this the app lock would fire on a trip Tabi started itself.
+  const picked = await withoutLocking(() => (source === 'camera'
+    ? ImagePicker.launchCameraAsync({ quality: 1, exif: false })
+    : ImagePicker.launchImageLibraryAsync({ quality: 1, exif: false })));
   if (picked.canceled || !picked.assets?.[0]) return { ok: false, reason: 'cancelled' };
 
   const uri = picked.assets[0].uri;

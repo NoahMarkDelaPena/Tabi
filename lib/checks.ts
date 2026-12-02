@@ -658,4 +658,53 @@ const noise = parseReceipt('~~~~\n####\n....', TODAY);
 assert.equal(noise.amount_minor, null);
 assert.equal(noise.merchant, null);
 
-console.log('ok — all checks passed (money, backup, SQL, repeating, transfers, upgrade, calendar, breakdown, projection, rollover, undo, receipts)');
+
+// --- leaving on purpose -----------------------------------------------------
+// The camera, the gallery, the share sheet and the file picker all background
+// the app. The lock must not fire on a trip Tabi started itself.
+import { enterAway, isAway, leaveAway, resetAway, withoutLocking } from './away.ts';
+
+resetAway();
+assert.equal(isAway(), false, 'idle by default');
+
+// A pending timer only runs when we say so, so the delay is testable.
+let pending: (() => void)[] = [];
+const later = ((fn: () => void) => { pending.push(fn); }) as unknown as typeof setTimeout;
+const runPending = () => { const q = pending; pending = []; for (const fn of q) fn(); };
+
+enterAway();
+assert.equal(isAway(), true, 'away while the other app is open');
+leaveAway(2000, later);
+assert.equal(isAway(), true, 'still away the instant the picker resolves');
+runPending();
+assert.equal(isAway(), false, 'and back once the delay passes');
+
+// Two trips at once: taking a photo from inside a share, say. The pass must
+// not drop until both are done.
+resetAway();
+enterAway();
+enterAway();
+leaveAway(0, later);
+runPending();
+assert.equal(isAway(), true, 'one of two trips finished');
+leaveAway(0, later);
+runPending();
+assert.equal(isAway(), false, 'both finished');
+
+// withoutLocking holds the pass across the call, and keeps holding it after.
+resetAway();
+let duringCall = false;
+await withoutLocking(async () => { duringCall = isAway(); });
+assert.equal(duringCall, true, 'away for the whole call');
+assert.equal(isAway(), true, 'and still away right after it resolves');
+
+// A throw must not leave the app permanently unlockable.
+resetAway();
+await withoutLocking(async () => { throw new Error('picker blew up'); }).catch(() => {});
+assert.equal(isAway(), true, 'the pass is released on the timer, not lost');
+await new Promise((r) => setTimeout(r, 2200));
+assert.equal(isAway(), false, 'and it does release');
+
+resetAway();
+
+console.log('ok — all checks passed (money, backup, SQL, repeating, transfers, upgrade, calendar, breakdown, projection, rollover, undo, receipts, lock)');

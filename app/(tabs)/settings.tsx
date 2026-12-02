@@ -12,7 +12,7 @@ import {
   listTxns, readAll, saveAccount, setMeta, softDelete, undelete, upsertAll, type Kind,
 } from '@/lib/db';
 import { useQuery } from '@/lib/useQuery';
-import { canLock, lockOn, setLockOn } from '@/lib/Lock';
+import { canLock, lockOn, setLockOn, withoutLocking } from '@/lib/Lock';
 import { refreshReminder, reminderOn, setReminderOn } from '@/lib/reminder';
 import { confirm, toast } from '@/lib/feedback';
 import { formatDate, formatMoney, parseSigned, toInput } from '@/lib/money';
@@ -53,7 +53,8 @@ export default function Settings() {
       toast('Cannot share here', file.uri, 'warn');
       return;
     }
-    await Sharing.shareAsync(file.uri, { mimeType: mime, dialogTitle: name });
+    // The share sheet is another app. Do not let it trip the lock.
+    await withoutLocking(() => Sharing.shareAsync(file.uri, { mimeType: mime, dialogTitle: name }));
   }
 
   async function exportJson() {
@@ -78,7 +79,7 @@ export default function Settings() {
 
   async function importJson() {
     try {
-      const picked = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true });
+      const picked = await withoutLocking(() => DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true }));
       if (picked.canceled || !picked.assets?.[0]) return;
       const result = parseBackup(await new File(picked.assets[0].uri).text());
       if (!result.ok) {

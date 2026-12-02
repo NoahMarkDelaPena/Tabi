@@ -204,6 +204,16 @@ Three switches under More.
 | Backup reminder | a local notification when the last export is 30 days old. Rescheduled at every launch and after every export, so it always counts from the real date. |
 | Lock the app | fingerprint or face on open, and again after the app has been in the background. It is a screen over the top, not encryption. |
 
+The lock is drawn **over** the app, never in place of it. Replacing it would
+unmount every screen, so a half-typed record — or the details just read off a
+receipt — would be gone by the time you unlocked.
+
+It also has to tell "you left" apart from "Tabi opened the camera". The
+camera, the photo gallery, the share sheet and the file picker are separate
+apps, so every one of them backgrounds Tabi. Anything that opens another app
+on purpose goes through `withoutLocking()` in `lib/away.ts`, and the lock
+ignores the background event while that pass is held.
+
 The reminder asks for notification permission only when you reach for the
 switch. Asking at first launch, before anything has been shown, is how an app
 earns a permanent No.
