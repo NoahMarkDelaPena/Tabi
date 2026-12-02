@@ -40,14 +40,14 @@
   },
   "scripts": {
     "start": "expo start",
-    "android": "expo run:android",
-    "ios": "expo run:ios",
+    "android": "expo start --android",
+    "ios": "expo start --ios",
     "web": "expo start --web",
     "test": "node --no-warnings --experimental-strip-types lib/checks.ts",
     "typecheck": "tsc --noEmit",
     "brand": "node brand/build.mjs",
-    "build:apk": "npx eas-cli@latest build -p android --profile preview",
-    "build:store": "npx eas-cli@latest build -p android --profile production",
+    "build:apk": "pnpm dlx eas-cli@latest build -p android --profile preview",
+    "build:store": "pnpm dlx eas-cli@latest build -p android --profile production",
     "postinstall": "patch-package"
   },
   "private": true,
@@ -60,5 +60,12 @@
         "listUnknownPackages": false
       }
     }
+  },
+  "packageManager": "pnpm@10.28.1",
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "sharp",
+      "esbuild"
+    ]
   }
 }

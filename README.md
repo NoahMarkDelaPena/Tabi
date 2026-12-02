@@ -9,23 +9,47 @@ You move your data to a new phone with a backup file.
 2. In this folder, run:
 
    ```
-   npm start
+   pnpm start
    ```
 
 3. Scan the QR code with your phone. The phone and the computer must use the
-   same Wi-Fi. If the Wi-Fi blocks it, run `npm start -- --tunnel`.
+   same Wi-Fi. If the Wi-Fi blocks it, run `pnpm start -- --tunnel`.
 
 Change a file, and the phone shows the change. You do not need Android Studio
 and you do not need an emulator.
 
+## The package manager is pnpm
+
+```
+pnpm install
+```
+
+Two settings in `.npmrc` matter, and the project will not build without the
+first one:
+
+- `node-linker=hoisted` — Metro and React Native autolinking both walk
+  node_modules as a real directory tree. pnpm's default symlink layout
+  breaks them, so the store is hoisted flat, the way npm lays it out.
+- `strict-peer-dependencies=false` — the peer conflict is real:
+  `@expo/dom-webview` wants `react-dom`, which wants a React this project
+  does not have. npm needed `legacy-peer-deps` for exactly the same reason.
+
+`pnpm.onlyBuiltDependencies` in package.json lets `sharp` run its install
+script, since pnpm 10 blocks dependency scripts by default and the brand
+assets are generated with it.
+
+EAS picks pnpm up from `pnpm-lock.yaml` and the `packageManager` field, and
+runs `pnpm install --frozen-lockfile`. That is the command to run locally
+before a build, because it is the one that will fail in the cloud.
+
 ## Checks
 
 ```
-npm test        # money, backup file and the real SQL, under plain node
-npm run typecheck
+pnpm test        # money, backup file and the real SQL, under plain node
+pnpm typecheck
 ```
 
-`npm test` opens an in-memory SQLite database, runs the same statements the
+`pnpm test` opens an in-memory SQLite database, runs the same statements the
 phone runs, writes a backup file, and imports it into a second empty database.
 If the migration or the import breaks, this fails before the phone sees it.
 
@@ -64,8 +88,8 @@ on your own phone:
 
 | Command | Profile | File | Use |
 |---|---|---|---|
-| `npm run build:apk` | preview | `.apk` | install it yourself |
-| `npm run build:store` | production | `.aab` | the Play Store only |
+| `pnpm build:apk` | preview | `.apk` | install it yourself |
+| `pnpm build:store` | production | `.aab` | the Play Store only |
 
 An `.aab` cannot be installed on a phone. If you end up with one, you ran the
 wrong profile; build the preview one instead.
@@ -76,14 +100,14 @@ the build ships whatever was committed last.
 One time:
 
 ```
-npx eas-cli@latest login
-npx eas-cli@latest init
+pnpm dlx eas-cli@latest login
+pnpm dlx eas-cli@latest init
 ```
 
 `init` writes an `extra.eas.projectId` into app.json. Then, for each build:
 
 ```
-npm run build:apk
+pnpm build:apk
 ```
 
 EAS makes an Android keystore for you the first time and keeps it. Keep that
@@ -101,7 +125,7 @@ voice. Open brand/sheet.html in a browser to see it all on one page.
 Every asset is generated:
 
 ```
-npm run brand
+pnpm brand
 ```
 
 The mark is four vertical rules, each narrower than the last, the final one a
@@ -258,7 +282,7 @@ the backup file. That is why it is here and attachments are not.
 | Line items | Not attempted. |
 
 All of that is `lib/receipt.ts`, a pure function with no expo imports, tested
-against whole receipts in `npm test` — including the case where the cash
+against whole receipts in `pnpm test` — including the case where the cash
 handed over is larger than the total. The camera and the OCR module are the
 easy half.
 
