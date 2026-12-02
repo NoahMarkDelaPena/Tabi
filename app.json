@@ -45,6 +45,17 @@
           }
         }
       ]
-    ]
+    ],
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "aecf397b-ba88-42d7-92a6-7fb4f6572873"
+      }
+    },
+    "owner": "noahmark"
   }
 }

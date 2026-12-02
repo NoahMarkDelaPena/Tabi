@@ -37,7 +37,8 @@
     "test": "node --no-warnings --experimental-strip-types lib/checks.ts",
     "typecheck": "tsc --noEmit",
     "brand": "node brand/build.mjs",
-    "build:apk": "eas-cli build -p android --profile preview"
+    "build:apk": "npx eas-cli@latest build -p android --profile preview",
+    "build:aab": "npx eas-cli@latest build -p android --profile production"
   },
   "private": true
 }
