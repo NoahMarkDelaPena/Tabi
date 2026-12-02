@@ -24,7 +24,8 @@ export default function Budgets() {
   const [draft, setDraft] = useState('');
 
   const symbol = useQuery((db) => getMeta(db, 'currency', '₱')) ?? '₱';
-  const rows = useQuery((db) => listBudgets(db, month), [month, tick]) ?? [];
+  const rollover = useQuery((db) => getMeta(db, 'rollover', '0') === '1', [tick]) ?? false;
+  const rows = useQuery((db) => listBudgets(db, month, rollover), [month, tick, rollover]) ?? [];
 
   const planned = rows.reduce((n, r) => n + r.amount_minor, 0);
   const spent = rows.reduce((n, r) => n + (r.amount_minor > 0 ? r.spent_minor : 0), 0);
@@ -130,6 +131,7 @@ export default function Budgets() {
                         <Meta style={{ color: c.subtleFg }}>
                           {has
                             ? `${formatMoney(b.spent_minor, symbol)} of ${formatMoney(b.amount_minor, symbol)}`
+                              + (b.rolled_minor > 0 ? ` · ${formatMoney(b.rolled_minor, symbol)} rolled over` : '')
                             : 'No budget'}
                         </Meta>
                       </View>

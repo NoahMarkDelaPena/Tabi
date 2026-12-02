@@ -6,11 +6,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getMeta, listBudgets, listTxns, monthTotals } from '@/lib/db';
 import { useQuery } from '@/lib/useQuery';
 import { Wordmark } from '@/lib/Logo';
-import { formatMoney, formatMonth, monthOf, shiftMonth, todayIso } from '@/lib/money';
+import { formatMoney, formatMonth, monthOf, project, shiftMonth, todayIso } from '@/lib/money';
 import { NumberFlow } from '@/lib/NumberFlow';
 import { lift, radius, space, type, useColors } from '@/lib/theme';
 import {
-  Card, Divider, Empty, Enter, Label, Meta, MonthNav, Num, Progress,
+  Card, Divider, Empty, Enter, Foot, Label, Meta, MonthNav, Num, Progress,
   ScreenHeader, SectionTitle, TxnItem, useTabSpace, Value,
 } from '@/lib/ui';
 
@@ -31,6 +31,15 @@ export default function Home() {
   const expense = totals?.expense ?? 0;
   const income = totals?.income ?? 0;
   const left = income - expense;
+
+  // Only for the month you are actually in, and not in its first days: rent
+  // lands on day one and would make day two look like a catastrophe.
+  const today = todayIso();
+  const thisMonth = month === monthOf(today);
+  const dayOfMonth = Number(today.slice(-2));
+  const forecast = thisMonth && expense > 0 && dayOfMonth >= 3
+    ? project(month, today, income, expense)
+    : null;
 
   return (
     <View style={{ flex: 1, backgroundColor: c.background }}>
@@ -88,6 +97,28 @@ export default function Home() {
             </View>
           </Card>
         </Enter>
+
+        {forecast && (
+          <Enter delay={100}>
+            <Card>
+              <Meta style={{ color: c.subtleFg }}>At this pace</Meta>
+              <Text style={[type.title, { color: c.fg, marginTop: space.xs, lineHeight: 30 }]}>
+                You will end the month with{' '}
+                <Text style={{ color: forecast.end_minor < 0 ? c.destructive : c.success }}>
+                  {formatMoney(forecast.end_minor, symbol)}
+                </Text>.
+              </Text>
+              <Foot>
+                <Meta style={{ color: c.subtleFg }}>
+                  {formatMoney(forecast.per_day_minor, symbol)} a day
+                </Meta>
+                <Meta style={{ color: c.subtleFg }}>
+                  {forecast.days_left} {forecast.days_left === 1 ? 'day' : 'days'} left
+                </Meta>
+              </Foot>
+            </Card>
+          </Enter>
+        )}
 
         {budgets.length > 0 && (
           <Enter delay={120}>

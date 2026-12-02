@@ -8,6 +8,8 @@ import { ActivityIndicator, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { migrate, runRecurring } from '@/lib/db';
 import { DialogHost, ToastHost } from '@/lib/feedback';
+import { Lock } from '@/lib/Lock';
+import { refreshReminder } from '@/lib/reminder';
 import { fontsToLoad, type, useColors, useIsDark } from '@/lib/theme';
 
 function Loading() {
@@ -44,9 +46,13 @@ export default function RootLayout() {
             migrate(db);
             // Each launch, make the records the rules owe. No background job.
             runRecurring(db);
+            // Push the backup reminder out from the last export. Never asks
+            // for permission here, only refreshes one already granted.
+            refreshReminder(db).catch(() => {});
           }}
         >
           <StatusBar style={dark ? 'light' : 'dark'} />
+          <Lock>
           <Stack
             screenOptions={{
               headerStyle: { backgroundColor: c.background },
@@ -71,6 +77,7 @@ export default function RootLayout() {
             <Stack.Screen name="rule" options={{ title: 'Repeating' }} />
             <Stack.Screen name="report" options={{ title: 'Where it went' }} />
           </Stack>
+          </Lock>
           {/* Both draw the same on iOS and Android, unlike Alert and a system toast. */}
           <DialogHost />
           <ToastHost />

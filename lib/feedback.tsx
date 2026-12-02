@@ -112,20 +112,24 @@ export function DialogHost() {
 
 type Kind = 'done' | 'warn' | 'fail';
 
+export type ToastAction = { label: string; onPress: () => void };
+
 const ICONS: Record<Kind, keyof typeof Ionicons.glyphMap> = {
   done: 'checkmark-circle',
   warn: 'alert-circle',
   fail: 'close-circle',
 };
 
-function Pill({ kind, text1, text2 }: BaseToastProps & { kind: Kind }) {
+function Pill({ kind, text1, text2, props }: BaseToastProps & { kind: Kind; props?: { action?: ToastAction } }) {
   const c = useColors();
   const tone = kind === 'done' ? c.success : kind === 'warn' ? c.warning : c.destructive;
+  const action = props?.action;
   return (
     <View style={[{
       flexDirection: 'row', alignItems: 'center', gap: space.md,
       backgroundColor: c.card, borderRadius: radius.lg,
-      paddingVertical: space.md, paddingHorizontal: space.lg,
+      paddingVertical: space.md, paddingLeft: space.lg,
+      paddingRight: action ? space.sm : space.lg,
       marginHorizontal: space.lg, shadowColor: c.shadow,
     }, lift]}>
       <Ionicons name={ICONS[kind]} size={22} color={tone} />
@@ -135,6 +139,18 @@ function Pill({ kind, text1, text2 }: BaseToastProps & { kind: Kind }) {
           <Text style={[type.meta, { color: c.mutedFg }]} numberOfLines={2}>{text2}</Text>
         ) : null}
       </View>
+      {action && (
+        <Pressable
+          onPress={() => { Toast.hide(); action.onPress(); }}
+          style={({ pressed }) => ({
+            paddingHorizontal: space.lg, paddingVertical: space.sm,
+            borderRadius: radius.md, backgroundColor: c.fill,
+            opacity: pressed ? 0.6 : 1,
+          })}
+        >
+          <Text style={[type.meta, { color: c.fg, fontSize: 15 }]}>{action.label}</Text>
+        </Pressable>
+      )}
     </View>
   );
 }
@@ -145,9 +161,17 @@ export const toastConfig = {
   fail: (p: BaseToastProps) => <Pill {...p} kind="fail" />,
 };
 
-/** A short message that goes away by itself. */
-export function toast(text1: string, text2?: string, kind: Kind = 'done') {
-  Toast.show({ type: kind, text1, text2, position: 'bottom', bottomOffset: 110, visibilityTime: 2600 });
+/**
+ * A short message that goes away by itself. With an action it stays longer,
+ * because somebody has to read it and decide.
+ */
+export function toast(text1: string, text2?: string, kind: Kind = 'done', action?: ToastAction) {
+  Toast.show({
+    type: kind, text1, text2,
+    props: { action },
+    position: 'bottom', bottomOffset: 112,
+    visibilityTime: action ? 5000 : 2600,
+  });
 }
 
 export function ToastHost() {

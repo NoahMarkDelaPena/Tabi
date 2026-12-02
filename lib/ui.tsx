@@ -2,8 +2,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import { ReactNode, useEffect, useRef } from 'react';
 import {
-  Animated, Pressable, StyleProp, StyleSheet, Text, TextInput, TextInputProps,
-  TextStyle, View, ViewStyle,
+  Animated, PanResponder, Pressable, StyleProp, StyleSheet, Switch, Text,
+  TextInput, TextInputProps, TextStyle, View, ViewStyle,
 } from 'react-native';
 import { BAR_HEIGHT, ease, lift, radius, space, type, useColors, useIsDark } from './theme';
 
@@ -393,4 +393,100 @@ export function useTabSpace(): number {
   const insets = useSafeAreaInsets();
   // The capsule floats: its own height, the gap under it, and the inset.
   return BAR_HEIGHT + space.sm + insets.bottom + space.xl;
+}
+
+// ------------------------------------------------------------------- swipe
+
+const REVEAL = 88;
+
+/**
+ * Drag a row left to uncover a delete button.
+ *
+ * ponytail: PanResponder and Animated, both built in. The gesture libraries
+ * that do this properly want Reanimated, and Reanimated does not run in Expo
+ * Go, which is still how this app is developed.
+ */
+export function SwipeRow({ children, onDelete, label = 'Delete' }: {
+  children: ReactNode; onDelete: () => void; label?: string;
+}) {
+  const c = useColors();
+  const x = useRef(new Animated.Value(0)).current;
+  const open = useRef(false);
+
+  const settle = (toValue: number) => {
+    open.current = toValue !== 0;
+    Animated.spring(x, { toValue, useNativeDriver: true, speed: 20, bounciness: 6 }).start();
+  };
+
+  const pan = useRef(
+    PanResponder.create({
+      // Horizontal only, and decisively so, or the list cannot scroll.
+      onMoveShouldSetPanResponder: (_, g) =>
+        Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
+      onPanResponderMove: (_, g) => {
+        const from = open.current ? -REVEAL : 0;
+        x.setValue(Math.min(0, Math.max(-REVEAL - 24, from + g.dx)));
+      },
+      onPanResponderRelease: (_, g) => {
+        const from = open.current ? -REVEAL : 0;
+        settle(from + g.dx < -REVEAL / 2 ? -REVEAL : 0);
+      },
+      onPanResponderTerminate: () => settle(0),
+    }),
+  ).current;
+
+  return (
+    <View>
+      <View style={{
+        position: 'absolute', right: 0, top: 0, bottom: 0, width: REVEAL,
+        alignItems: 'center', justifyContent: 'center',
+      }}>
+        <Pressable
+          onPress={() => { settle(0); onDelete(); }}
+          style={({ pressed }) => ({
+            paddingHorizontal: space.md, paddingVertical: space.sm,
+            borderRadius: radius.md, backgroundColor: c.destructive,
+            opacity: pressed ? 0.7 : 1,
+          })}
+        >
+          <Text style={[type.meta, { color: '#FFFFFF' }]}>{label}</Text>
+        </Pressable>
+      </View>
+      <Animated.View
+        {...pan.panHandlers}
+        style={{ backgroundColor: c.card, transform: [{ translateX: x }] }}
+      >
+        {children}
+      </Animated.View>
+    </View>
+  );
+}
+
+/** A settings row with a switch. The whole row is the hit area. */
+export function Toggle({ title, hint, value, onChange, disabled }: {
+  title: string; hint?: string; value: boolean;
+  onChange: (next: boolean) => void; disabled?: boolean;
+}) {
+  const c = useColors();
+  return (
+    <Pressable
+      onPress={() => !disabled && onChange(!value)}
+      style={({ pressed }) => ({
+        flexDirection: 'row', alignItems: 'center', gap: space.md,
+        paddingVertical: 12, opacity: disabled ? 0.4 : pressed ? 0.6 : 1,
+      })}
+    >
+      <View style={{ flex: 1, gap: 1 }}>
+        <Value>{title}</Value>
+        {hint ? <Meta style={{ color: c.subtleFg }}>{hint}</Meta> : null}
+      </View>
+      <Switch
+        value={value}
+        onValueChange={onChange}
+        disabled={disabled}
+        trackColor={{ true: c.success, false: c.fillStrong }}
+        thumbColor="#FFFFFF"
+      />
+    </Pressable>
+  );
 }

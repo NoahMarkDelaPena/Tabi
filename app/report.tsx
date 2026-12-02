@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { Pressable, ScrollView, View } from 'react-native';
+import { useRouter } from 'expo-router';
 import { getMeta, spendByCategory, type Kind } from '@/lib/db';
 import { useQuery } from '@/lib/useQuery';
-import { formatMoney, formatMonth, monthOf, shiftMonth, todayIso } from '@/lib/money';
+import { changePct, formatMoney, formatMonth, monthOf, shiftMonth, todayIso } from '@/lib/money';
 import { NumberFlow } from '@/lib/NumberFlow';
 import { space, useColors } from '@/lib/theme';
 import {
@@ -12,14 +13,19 @@ import {
 
 export default function Report() {
   const c = useColors();
+  const router = useRouter();
   const [month, setMonth] = useState(monthOf(todayIso()));
   const [kind, setKind] = useState<Kind>('expense');
 
   const symbol = useQuery((db) => getMeta(db, 'currency', '₱')) ?? '₱';
   const rows = useQuery((db) => spendByCategory(db, month, kind), [month, kind]) ?? [];
 
+  const before = useQuery((db) => spendByCategory(db, shiftMonth(month, -1), kind), [month, kind]) ?? [];
+
   const total = rows.reduce((n, r) => n + r.total_minor, 0);
+  const beforeTotal = before.reduce((n, r) => n + r.total_minor, 0);
   const biggest = rows[0]?.total_minor ?? 0;
+  const change = changePct(total, beforeTotal);
 
   return (
     <ScrollView
@@ -49,6 +55,15 @@ export default function Report() {
             ? 'nothing yet'
             : `across ${rows.length} ${rows.length === 1 ? 'category' : 'categories'}`}
         </Meta>
+        {change !== null && change !== 0 && (
+          <Meta style={{
+            marginTop: space.xs,
+            // Spending more is bad news; earning more is good news.
+            color: (kind === 'expense') === (change > 0) ? c.destructive : c.success,
+          }}>
+            {Math.abs(change)}% {change > 0 ? 'more' : 'less'} than last month
+          </Meta>
+        )}
       </Enter>
 
       <Enter delay={60}>
@@ -79,7 +94,12 @@ export default function Report() {
               return (
                 <Enter key={r.category_id ?? 'none'} delay={Math.min(i, 8) * 30}>
                   {i > 0 && <Divider inset={56} />}
-                  <View style={{ paddingVertical: 12, gap: 9 }}>
+                  <Pressable
+                    // A bucket with no category has nothing to filter by.
+                    disabled={!r.category_id}
+                    onPress={() => router.push(`/txns?category=${r.category_id}`)}
+                    style={({ pressed }) => ({ paddingVertical: 12, gap: 9, opacity: pressed ? 0.55 : 1 })}
+                  >
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
                       <CategoryIcon name={r.icon} />
                       <View style={{ flex: 1, gap: 1 }}>
@@ -96,7 +116,7 @@ export default function Report() {
                       ratio={biggest > 0 ? r.total_minor / biggest : 0}
                       color={kind === 'income' ? c.success : c.primary}
                     />
-                  </View>
+                  </Pressable>
                 </Enter>
               );
             })

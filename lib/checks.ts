@@ -445,4 +445,122 @@ softDelete(spend, 'txns', doomed.id);
 assert.equal(spendByCategory(spend, '2026-12').length, 2, 'a deleted record leaves the breakdown');
 assert.equal(spendByCategory(spend, '2026-12')[0].name, 'Food', 'and the order follows');
 
-console.log('ok — all checks passed (money, backup, SQL, repeating, transfers, upgrade, calendar, breakdown)');
+
+// --- projection, rollover, undo, signed amounts -----------------------------
+import {
+  backupAge, changePct, daysInMonth, daysSince, parseSigned, project, reminderBody,
+} from './money.ts';
+import { undelete, undeleteTransfer } from './db.ts';
+
+
+// An opening balance may be zero, or negative for a card you owe on.
+assert.equal(parseSigned(''), 0, 'empty means zero, not invalid');
+assert.equal(parseSigned('0'), 0);
+assert.equal(parseSigned('1,500.50'), 150050);
+assert.equal(parseSigned('-1500'), -150000, 'a card you owe on');
+assert.equal(parseSigned('−1500'), -150000, 'a real minus works too');
+assert.equal(parseSigned('-'), null, 'a lone minus is not a number');
+assert.equal(parseSigned('abc'), null);
+assert.equal(formatMoney(parseSigned('-1500')!), '−₱1,500.00');
+
+assert.equal(daysInMonth('2026-02'), 28);
+assert.equal(daysInMonth('2028-02'), 29);
+assert.equal(daysInMonth('2026-12'), 31);
+assert.equal(daysSince('2026-12-01', '2026-12-31'), 30);
+assert.equal(daysSince('2026-12-31', '2026-12-01'), -30, 'the future reads negative');
+assert.equal(daysSince('2026-12-05', '2026-12-05'), 0);
+
+// Ten days in, 1000 spent, 5000 earned: on course for 3100 by the 31st.
+const p = project('2026-12', '2026-12-10', 500000, 100000);
+assert.equal(p.per_day_minor, 10000, '100000 over ten days');
+assert.equal(p.projected_expense_minor, 310000, 'that pace across 31 days');
+assert.equal(p.end_minor, 190000);
+assert.equal(p.days_left, 21);
+
+// The projection can never claim you will spend less than you already have.
+const slow = project('2026-12', '2026-12-28', 0, 100000);
+assert.ok(slow.projected_expense_minor >= 100000, 'never below what is already gone');
+// Spending more than you earn ends the month under water.
+assert.ok(project('2026-12', '2026-12-15', 100000, 200000).end_minor < 0);
+assert.equal(project('2026-12', '2026-12-31', 0, 50000).days_left, 0, 'the last day has none left');
+
+assert.equal(changePct(110, 100), 10);
+assert.equal(changePct(80, 100), -20);
+assert.equal(changePct(100, 0), null, 'nothing to compare with');
+assert.equal(changePct(0, 100), -100, 'a month with nothing spent');
+
+// --- undo -------------------------------------------------------------------
+const undo = makeDb();
+migrate(undo);
+const gone = uuid();
+saveTxn(undo, {
+  id: gone, account_id: 'seed-cash', category_id: 'seed-food',
+  amount_minor: 4200, kind: 'expense', date: '2026-12-08', note: 'ramen',
+});
+softDelete(undo, 'txns', gone);
+assert.equal(listTxns(undo, {}).length, 0, 'gone from the list');
+undelete(undo, 'txns', gone);
+assert.equal(listTxns(undo, {}).length, 1, 'and back again');
+assert.equal(getTxn(undo, gone)!.amount_minor, 4200, 'with everything it had');
+assert.equal(getTxn(undo, gone)!.note, 'ramen');
+
+saveAccount(undo, { name: 'Bank', type: 'bank', opening_minor: 0 });
+const undoBank = listAccounts(undo).find((a) => a.name === 'Bank')!.id;
+const pair = saveTransfer(undo, {
+  from_id: 'seed-cash', to_id: undoBank, amount_minor: 9000, date: '2026-12-09', note: '',
+});
+deleteTransfer(undo, pair);
+assert.equal(listTxns(undo, {}).length, 1, 'both halves left');
+undeleteTransfer(undo, pair);
+assert.equal(listTxns(undo, {}).length, 3, 'both halves came back');
+
+// --- budget rollover --------------------------------------------------------
+const roll = makeDb();
+migrate(roll);
+setBudget(roll, 'seed-food', '2026-11', 500000);
+saveTxn(roll, {
+  id: uuid(), account_id: 'seed-cash', category_id: 'seed-food',
+  amount_minor: 300000, kind: 'expense', date: '2026-11-12', note: '',
+});
+setBudget(roll, 'seed-food', '2026-12', 500000);
+
+const plain = listBudgets(roll, '2026-12').find((b) => b.category_id === 'seed-food')!;
+assert.equal(plain.amount_minor, 500000, 'off by default');
+assert.equal(plain.rolled_minor, 0);
+
+const rolled = listBudgets(roll, '2026-12', true).find((b) => b.category_id === 'seed-food')!;
+assert.equal(rolled.rolled_minor, 200000, 'November left 200000 unspent');
+assert.equal(rolled.amount_minor, 700000, 'which is added to December');
+assert.equal(rolled.set_minor, 500000, 'while the budget you set is untouched');
+
+// Overspending last month does not eat into this month.
+setBudget(roll, 'seed-bills', '2026-11', 100000);
+saveTxn(roll, {
+  id: uuid(), account_id: 'seed-cash', category_id: 'seed-bills',
+  amount_minor: 400000, kind: 'expense', date: '2026-11-20', note: '',
+});
+setBudget(roll, 'seed-bills', '2026-12', 100000);
+const over = listBudgets(roll, '2026-12', true).find((b) => b.category_id === 'seed-bills')!;
+assert.equal(over.rolled_minor, 0, 'a debt does not roll, only a surplus');
+assert.equal(over.amount_minor, 100000);
+
+// Nothing rolls into a category you did not budget for this month.
+const unset = listBudgets(roll, '2026-12', true).find((b) => b.category_id === 'seed-fun')!;
+assert.equal(unset.amount_minor, 0);
+
+// --- the category drill-down ------------------------------------------------
+assert.equal(listTxns(roll, { categoryId: 'seed-food' }).length, 1);
+assert.equal(listTxns(roll, { categoryId: 'seed-bills' }).length, 1);
+assert.equal(listTxns(roll, { categoryId: 'seed-home' }).length, 0);
+assert.equal(listTxns(roll, {}).length, 2, 'no filter, everything');
+// A search with no month set reaches every month.
+assert.equal(listTxns(roll, { month: '2026-12' }).length, 0, 'nothing in December');
+assert.equal(listTxns(roll, { month: undefined }).length, 2, 'all months finds them');
+
+// --- the backup reminder ----------------------------------------------------
+assert.equal(backupAge('', '2026-12-10'), null, 'never exported');
+assert.equal(backupAge('2026-11-10', '2026-12-10'), 30);
+assert.match(reminderBody('', '2026-12-10'), /never exported/);
+assert.match(reminderBody('2026-11-10', '2026-12-10'), /30 days old/);
+
+console.log('ok — all checks passed (money, backup, SQL, repeating, transfers, upgrade, calendar, breakdown, projection, rollover, undo)');

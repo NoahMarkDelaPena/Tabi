@@ -71,3 +71,87 @@ export function monthGrid(month: string): (string | null)[] {
   for (let d = 1; d <= days; d++) cells.push(`${year}-${pad(m)}-${pad(d)}`);
   return cells;
 }
+
+/**
+ * Like parseAmount, but zero and below are allowed. An opening balance can be
+ * zero, and a credit card you owe on is negative.
+ */
+export function parseSigned(text: string): number | null {
+  const clean = text.replace(/[,\s]/g, '');
+  const negative = clean.startsWith('-') || clean.startsWith('−');
+  const digits = negative ? clean.slice(1) : clean;
+  if (digits === '') return negative ? null : 0;
+  if (!/^\d*\.?\d*$/.test(digits) || digits === '.') return null;
+  const minor = Math.round(Number(digits) * 100);
+  if (!Number.isFinite(minor)) return null;
+  return negative ? -minor : minor;
+}
+
+export function daysInMonth(month: string): number {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(y, m, 0).getDate();
+}
+
+/** How many days have passed since a date. Negative if it is in the future. */
+export function daysSince(iso: string, today: string): number {
+  const a = new Date(`${iso}T00:00:00`).getTime();
+  const b = new Date(`${today}T00:00:00`).getTime();
+  return Math.round((b - a) / 86400000);
+}
+
+export type Projection = {
+  /** What you are on course to spend by the last day of the month. */
+  projected_expense_minor: number;
+  /** Income so far, less that. Can be negative. */
+  end_minor: number;
+  /** The average day so far. */
+  per_day_minor: number;
+  days_left: number;
+};
+
+/**
+ * Where this month is heading, from the pace so far.
+ *
+ * ponytail: a straight average, not a trend line. Rent lands on day one and
+ * would make day two look catastrophic, so the first few days of a month are
+ * always wrong — which is why the screen hides it until day three.
+ */
+export function project(
+  month: string,
+  today: string,
+  income_minor: number,
+  expense_minor: number,
+): Projection {
+  const total = daysInMonth(month);
+  const elapsed = Math.min(Math.max(Number(today.slice(-2)), 1), total);
+  const per_day_minor = Math.round(expense_minor / elapsed);
+  const projected_expense_minor = Math.max(expense_minor, per_day_minor * total);
+  return {
+    per_day_minor,
+    days_left: total - elapsed,
+    projected_expense_minor,
+    end_minor: income_minor - projected_expense_minor,
+  };
+}
+
+/** "12% more than last month". Null when there is nothing to compare with. */
+export function changePct(now_minor: number, before_minor: number): number | null {
+  if (before_minor <= 0) return null;
+  return Math.round(((now_minor - before_minor) / before_minor) * 100);
+}
+
+/** How stale a backup gets before Tabi says something. */
+export const REMIND_AFTER_DAYS = 30;
+
+/** Whether the file is old enough to nag about, and by how many days. */
+export function backupAge(lastExport: string, today = todayIso()): number | null {
+  if (!lastExport) return null; // never exported
+  return daysSince(lastExport, today);
+}
+
+export function reminderBody(lastExport: string, today = todayIso()): string {
+  const age = backupAge(lastExport, today);
+  if (age === null) return 'You have never exported your records. They exist on this phone only.';
+  return `Your last backup is ${age} days old. Your records exist on this phone only.`;
+}
+

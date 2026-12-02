@@ -1,5 +1,5 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { todayIso } from './money.ts';
+import { shiftMonth, todayIso } from './money.ts';
 import { dueDates, type Rule } from './recurring.ts';
 
 export type Kind = 'expense' | 'income';
@@ -199,16 +199,27 @@ export function softDelete(db: SQLiteDatabase, table: TableName, id: string) {
   db.runSync(`UPDATE ${table} SET deleted = 1, updated_at = ? WHERE id = ?`, [now(), id]);
 }
 
+/** Puts back what softDelete hid. The row never left, so this is a flag flip. */
+export function undelete(db: SQLiteDatabase, table: TableName, id: string) {
+  db.runSync(`UPDATE ${table} SET deleted = 0, updated_at = ? WHERE id = ?`, [now(), id]);
+}
+
+/** Both halves of a transfer come back together, the same way they went. */
+export function undeleteTransfer(db: SQLiteDatabase, group: string) {
+  db.runSync(`UPDATE txns SET deleted = 0, updated_at = ? WHERE transfer_group = ?`, [now(), group]);
+}
+
 export type TxnRow = Txn & { category_name: string | null; icon: string | null; account_name: string };
 
 export function listTxns(
   db: SQLiteDatabase,
-  opts: { month?: string; kind?: Kind; search?: string; limit?: number } = {},
+  opts: { month?: string; kind?: Kind; search?: string; limit?: number; categoryId?: string } = {},
 ): TxnRow[] {
   const where = ['t.deleted = 0'];
   const args: (string | number)[] = [];
   if (opts.month) { where.push(`t.date LIKE ?`); args.push(`${opts.month}-%`); }
   if (opts.kind) { where.push(`t.kind = ?`); args.push(opts.kind); }
+  if (opts.categoryId) { where.push(`t.category_id = ?`); args.push(opts.categoryId); }
   if (opts.search?.trim()) {
     where.push(`(t.note LIKE ? OR c.name LIKE ?)`);
     const q = `%${opts.search.trim()}%`;
@@ -287,13 +298,44 @@ export function spendByCategory(db: SQLiteDatabase, month: string, kind: Kind = 
 
 export type BudgetRow = {
   category_id: string; name: string; icon: string;
+  /** What you can spend: the budget you set, plus anything rolled over. */
   amount_minor: number; spent_minor: number; budget_id: string | null;
+  /** The part of amount_minor that came from last month. */
+  rolled_minor: number;
+  /** The budget as you set it, before any rollover. */
+  set_minor: number;
 };
 
-export function listBudgets(db: SQLiteDatabase, month: string): BudgetRow[] {
+/**
+ * Budgets for a month, with what each category has spent.
+ *
+ * With `rollover`, whatever a category did not spend last month is added to
+ * this month. ponytail: one month back, not a chain. A year of leftovers
+ * compounding is a different feature, and nobody has asked for it.
+ */
+export function listBudgets(db: SQLiteDatabase, month: string, rollover = false): BudgetRow[] {
+  const rows = budgetRows(db, month);
+  if (!rollover) return rows;
+
+  const leftovers = new Map<string, number>();
+  for (const p of budgetRows(db, shiftMonth(month, -1))) {
+    if (p.amount_minor > 0) {
+      leftovers.set(p.category_id, Math.max(0, p.amount_minor - p.spent_minor));
+    }
+  }
+  return rows.map((r) => {
+    // Nothing rolls into a category you have not budgeted for this month.
+    const rolled = r.set_minor > 0 ? (leftovers.get(r.category_id) ?? 0) : 0;
+    return { ...r, rolled_minor: rolled, amount_minor: r.set_minor + rolled };
+  });
+}
+
+function budgetRows(db: SQLiteDatabase, month: string): BudgetRow[] {
   return db.getAllSync<BudgetRow>(
     `SELECT c.id AS category_id, c.name, c.icon,
             COALESCE(b.amount_minor, 0) AS amount_minor,
+            COALESCE(b.amount_minor, 0) AS set_minor,
+            0 AS rolled_minor,
             b.id AS budget_id,
             COALESCE((SELECT SUM(t.amount_minor) FROM txns t
                       WHERE t.deleted = 0 AND t.kind = 'expense'

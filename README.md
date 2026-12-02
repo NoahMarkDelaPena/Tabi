@@ -194,9 +194,28 @@ Transfers are left out: they moved money, they did not spend it. Records with
 no category fall into one bucket of their own rather than vanishing, and the
 rows always add up to the month total.
 
+## Options
+
+Three switches under More.
+
+| Switch | What it does |
+|---|---|
+| Budget rollover | what a category did not spend last month is added to this month. One month back, not a chain. A category that went over rolls nothing: a debt does not follow you. |
+| Backup reminder | a local notification when the last export is 30 days old. Rescheduled at every launch and after every export, so it always counts from the real date. |
+| Lock the app | fingerprint or face on open, and again after the app has been in the background. It is a screen over the top, not encryption. |
+
+The reminder asks for notification permission only when you reach for the
+switch. Asking at first launch, before anything has been shown, is how an app
+earns a permanent No.
+
+## Undo
+
+Every delete offers Undo in the toast for five seconds. A delete has always
+been a flag on a row that stays, so undo is that flag back — records,
+transfers (both halves), categories and accounts.
+
 ## Not done yet
 
-Receipt photos, reminders, an app lock. Tapping a category in the breakdown
-does not yet open its records. An opening balance cannot be
+Receipt photos. Rollover only looks one month back. An opening balance cannot be
 negative yet, so a credit card with debt needs a workaround.
 The currency symbol does not travel in the backup file.

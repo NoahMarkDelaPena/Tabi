@@ -5,7 +5,8 @@ import { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import {
   deleteTransfer, getMeta, getTransfer, getTxn, lastUsedCategory, listAccounts,
-  listCategories, saveTransfer, saveTxn, softDelete, uuid, type Kind,
+  listCategories, saveTransfer, saveTxn, softDelete, undelete, undeleteTransfer,
+  uuid, type Kind,
 } from '@/lib/db';
 import { useQuery } from '@/lib/useQuery';
 import { DatePicker } from '@/lib/Calendar';
@@ -120,10 +121,18 @@ export default function TxnScreen() {
           label: 'Delete',
           destructive: true,
           onPress: () => {
-            if (existing?.transfer_group) deleteTransfer(db, existing.transfer_group);
+            const group = existing?.transfer_group;
+            if (group) deleteTransfer(db, group);
             else softDelete(db, 'txns', id);
-            toast('Deleted');
             router.back();
+            // The row never left the table, so undo is the flag back.
+            toast('Deleted', undefined, 'done', {
+              label: 'Undo',
+              onPress: () => {
+                if (group) undeleteTransfer(db, group);
+                else undelete(db, 'txns', id);
+              },
+            });
           },
         },
       ],

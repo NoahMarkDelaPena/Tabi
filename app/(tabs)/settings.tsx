@@ -9,15 +9,17 @@ import { Modal, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   accountBalances, addCategory, getAccount, getMeta, listCategories, listRules,
-  listTxns, readAll, saveAccount, setMeta, softDelete, upsertAll, type Kind,
+  listTxns, readAll, saveAccount, setMeta, softDelete, undelete, upsertAll, type Kind,
 } from '@/lib/db';
 import { useQuery } from '@/lib/useQuery';
+import { canLock, lockOn, setLockOn } from '@/lib/Lock';
+import { refreshReminder, reminderOn, setReminderOn } from '@/lib/reminder';
 import { confirm, toast } from '@/lib/feedback';
-import { formatDate, formatMoney, parseAmount, toInput } from '@/lib/money';
+import { formatDate, formatMoney, parseSigned, toInput } from '@/lib/money';
 import { lift, radius, space, type, useColors } from '@/lib/theme';
 import {
   Button, Card, CategoryIcon, Chip, Divider, Enter, Input, Label, Meta,
-  ScreenHeader, SectionTitle, Segmented, Title, useTabSpace, Value,
+  ScreenHeader, SectionTitle, Segmented, Title, Toggle, useTabSpace, Value,
 } from '@/lib/ui';
 import { backupFilename, buildBackup, countRows, parseBackup, toCsv } from '@/lib/backup';
 
@@ -37,6 +39,9 @@ export default function Settings() {
   const accounts = useQuery((db) => accountBalances(db), [tick]) ?? [];
   const categories = useQuery((db) => listCategories(db), [tick]) ?? [];
   const rules = useQuery((db) => listRules(db), [tick]) ?? [];
+  const rollover = useQuery((db) => getMeta(db, 'rollover', '0') === '1', [tick]) ?? false;
+  const remind = useQuery((db) => reminderOn(db), [tick]) ?? true;
+  const locked = useQuery((db) => lockOn(db), [tick]) ?? false;
   const refresh = () => setTick((t) => t + 1);
 
   async function writeAndShare(name: string, body: string, mime: string) {
@@ -56,6 +61,7 @@ export default function Settings() {
       await writeAndShare(backupFilename(), JSON.stringify(buildBackup(readAll(db))), 'application/json');
       setMeta(db, 'last_export', new Date().toISOString().slice(0, 10));
       refresh();
+      refreshReminder(db).catch(() => {});
       toast('Backup exported', 'Keep it somewhere you will find it.');
     } catch (e) {
       toast('Export failed', String(e), 'fail');
@@ -152,6 +158,53 @@ export default function Settings() {
           </Card>
         </Enter>
 
+        <Enter delay={110}>
+          <SectionTitle>Options</SectionTitle>
+          <Card style={{ paddingVertical: space.sm }}>
+            <Toggle
+              title="Budget rollover"
+              hint="What a category does not spend is added to next month"
+              value={rollover}
+              onChange={(on) => {
+                setMeta(db, 'rollover', on ? '1' : '0');
+                refresh();
+                toast(on ? 'Rollover on' : 'Rollover off');
+              }}
+            />
+            <Divider />
+            <Toggle
+              title="Backup reminder"
+              hint="A nudge when your last export is 30 days old"
+              value={remind}
+              onChange={async (on) => {
+                setReminderOn(db, on);
+                refresh();
+                const scheduled = await refreshReminder(db, true);
+                if (on && !scheduled) {
+                  toast('Reminders are off for Tabi', 'Turn notifications on in phone settings.', 'warn');
+                } else {
+                  toast(on ? 'Reminder set' : 'Reminder off');
+                }
+              }}
+            />
+            <Divider />
+            <Toggle
+              title="Lock the app"
+              hint="Ask for your fingerprint or face when Tabi opens"
+              value={locked}
+              onChange={async (on) => {
+                if (on && !(await canLock())) {
+                  toast('No lock on this phone', 'Set up a fingerprint or a PIN first.', 'warn');
+                  return;
+                }
+                setLockOn(db, on);
+                refresh();
+                toast(on ? 'Tabi will lock' : 'Lock off');
+              }}
+            />
+          </Card>
+        </Enter>
+
         <Enter delay={120}>
           <SectionTitle count={accounts.length}>Accounts</SectionTitle>
           <Card style={{ paddingVertical: space.sm }}>
@@ -208,7 +261,14 @@ export default function Settings() {
                         { label: 'Cancel', cancel: true },
                         {
                           label: 'Delete', destructive: true,
-                          onPress: () => { softDelete(db, 'categories', cat.id); refresh(); toast('Category deleted'); },
+                          onPress: () => {
+                            softDelete(db, 'categories', cat.id);
+                            refresh();
+                            toast('Category deleted', undefined, 'done', {
+                              label: 'Undo',
+                              onPress: () => { undelete(db, 'categories', cat.id); refresh(); },
+                            });
+                          },
                         },
                       ],
                     })
@@ -276,16 +336,31 @@ export default function Settings() {
                 autoFocus={!account?.id}
               />
               <View>
-                <Input
-                  placeholder="0.00"
-                  keyboardType="decimal-pad"
-                  value={account?.opening ?? ''}
-                  onChangeText={(opening) => setAccount((a) => (a ? { ...a, opening } : a))}
-                  style={[type.num, { fontSize: 20 }]}
-                />
+                <View style={{ flexDirection: 'row', gap: space.sm }}>
+                  <Input
+                    placeholder="0.00"
+                    keyboardType="decimal-pad"
+                    value={account?.opening ?? ''}
+                    onChangeText={(opening) => setAccount((a) => (a ? { ...a, opening } : a))}
+                    style={[type.num, { flex: 1, fontSize: 20 }]}
+                  />
+                  {/* decimal-pad has no minus key on Android, so the sign is a button. */}
+                  <Pressable
+                    onPress={() => setAccount((a) => (a ? {
+                      ...a,
+                      opening: a.opening.startsWith('-') ? a.opening.slice(1) : `-${a.opening}`,
+                    } : a))}
+                    style={({ pressed }) => ({
+                      width: 56, borderRadius: radius.md, backgroundColor: c.fill,
+                      alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1,
+                    })}
+                  >
+                    <Value style={{ fontSize: 20 }}>±</Value>
+                  </Pressable>
+                </View>
                 <Label style={{ marginTop: space.sm }}>
                   Opening balance: what this account held before you started Tabi.
-                  Leave it empty for zero.
+                  Leave it empty for zero. A card you owe on is negative.
                 </Label>
               </View>
               <View style={{ flexDirection: 'row', gap: space.sm }}>
@@ -294,10 +369,14 @@ export default function Settings() {
                     title="Delete"
                     variant="outline"
                     onPress={() => {
-                      softDelete(db, 'accounts', account.id!);
+                      const gone = account.id!;
+                      softDelete(db, 'accounts', gone);
                       setAccount(null);
                       refresh();
-                      toast('Account deleted');
+                      toast('Account deleted', undefined, 'done', {
+                        label: 'Undo',
+                        onPress: () => { undelete(db, 'accounts', gone); refresh(); },
+                      });
                     }}
                     style={{ flex: 1 }}
                   />
@@ -312,7 +391,7 @@ export default function Settings() {
                       name: account.name,
                       type: account.id ? (getAccount(db, account.id)?.type ?? 'bank') : 'bank',
                       // An empty field means zero, not "invalid".
-                      opening_minor: account.opening.trim() ? (parseAmount(account.opening) ?? 0) : 0,
+                      opening_minor: parseSigned(account.opening) ?? 0,
                     });
                     toast(account.id ? 'Account saved' : `${account.name.trim()} added`);
                     setAccount(null);
