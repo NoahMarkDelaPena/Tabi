@@ -234,6 +234,8 @@ Most of what you log, you have logged before.
 - **Add again.** Hold a record on Home or Records to open a new one filled in
   from it, dated today. Transfers are left out — they have two halves.
 - **Spent today** sits under the total on Home, next to your daily average.
+- **From the home screen.** Hold the Tabi icon for "Add expense" and "Where it
+  went" without opening the app first.
 
 ## Scanning a receipt
 
@@ -263,9 +265,38 @@ easy half.
 Scanning needs the installed app. Inside Expo Go the native module is missing
 and the button says so.
 
+## Utang
+
+`More → Utang`. A ledger per person: what you lent, what you borrowed, what
+came back, and a Settle up that closes the balance whichever way it leans.
+
+**Lending is not spending.** It lives in its own tables and never reaches a
+month total, a budget or the breakdown — ₱1,500 lent is money that moved and
+is owed back, not money gone.
+
+## Goals
+
+`More → Goals`. A name, a target, an optional date, and a pot you put money
+into or take it out of. Tabi moves nothing for you; you decide what you have
+set aside and this keeps count. ponytail: a running total, not a list of
+deposits — nobody has asked to see the history of a goal.
+
+## Tags and splits
+
+**Tags** cut across categories — one trip, one project, one person. Add them
+on the record, filter by one from the breakdown or the search.
+
+**A split** is one receipt across several categories. Tap Split next to
+Category, and each part gets its own category and amount. Under it a split is
+several records sharing a group, the same shape as a transfer, so every total
+that already sums records keeps working and nothing is counted twice. Drop a
+part while editing and it leaves the group for good, so undoing a later delete
+cannot bring it back.
+
 ## Not done yet
 
-Receipt photos. Rollover only looks one month back. The OCR module uses the old React Native
+Receipt photos. Rollover only looks one month back. A goal keeps a running total, not a list
+of deposits. The OCR module uses the old React Native
 bridge and is untested on the New Architecture — if scanning ever breaks on a
 future SDK, that is the first place to look. An opening balance cannot be
 negative yet, so a credit card with debt needs a workaround.

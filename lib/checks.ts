@@ -35,6 +35,11 @@ const rows = {
   txns: [{ id: 't1', account_id: 'a1', category_id: 'c1', amount_minor: 2500, kind: 'expense', date: '2026-12-01', note: 'lunch', updated_at: 10, deleted: 0 }],
   budgets: [],
   recurring: [],
+  people: [],
+  utang: [],
+  goals: [],
+  tags: [],
+  txn_tags: [],
 };
 const file = JSON.stringify(buildBackup(rows));
 const parsed = parseBackup(file);
@@ -196,7 +201,7 @@ assert.equal(describeRule({ ...monthly, every: 'week', day: 1 }), 'Every Mon');
 // The generator against the real database.
 const phone3 = makeDb();
 migrate(phone3);
-assert.equal(phone3.getFirstSync<{ user_version: number }>('PRAGMA user_version')!.user_version, 3);
+assert.equal(phone3.getFirstSync<{ user_version: number }>('PRAGMA user_version')!.user_version, 4);
 
 const rentId = uuid();
 saveRule(phone3, {
@@ -244,7 +249,7 @@ import {
 
 const bank = makeDb();
 migrate(bank);
-assert.equal(bank.getFirstSync<{ user_version: number }>('PRAGMA user_version')!.user_version, 3);
+assert.equal(bank.getFirstSync<{ user_version: number }>('PRAGMA user_version')!.user_version, 4);
 
 // An opening balance is what the account held before Tabi.
 saveAccount(bank, { id: 'seed-cash', name: 'Cash', type: 'cash', opening_minor: 500000 });
@@ -345,7 +350,7 @@ old.runSync(
 assert.equal(old.getAllSync('SELECT id FROM txns').length, 1);
 
 migrate(old);
-assert.equal(old.getFirstSync<{ user_version: number }>('PRAGMA user_version')!.user_version, 3);
+assert.equal(old.getFirstSync<{ user_version: number }>('PRAGMA user_version')!.user_version, 4);
 assert.equal(getTxn(old, 'kept')!.amount_minor, 12345, 'the old record must survive');
 assert.equal(getTxn(old, 'kept')!.transfer_group, null, 'and it is not a transfer');
 assert.equal(listTxns(old, {}).length, 1, 'and it still lists');
@@ -761,4 +766,167 @@ assert.equal(daySpend(habit, '2026-12-07'), 4444);
 softDelete(habit, 'txns', undone);
 assert.equal(daySpend(habit, '2026-12-07'), 0, 'a deleted record costs nothing');
 
-console.log('ok — all checks passed (money, backup, SQL, repeating, transfers, upgrade, calendar, breakdown, projection, rollover, undo, receipts, lock, shortcuts)');
+
+// --- utang, goals, tags, splits ---------------------------------------------
+import {
+  addToGoal, deleteSplit, getSplit, listGoals, listPeople, listTags, listUtang,
+  saveGoal, savePerson, saveSplit, saveTag, saveUtang, setTags, settlePerson,
+  tagsOf, undeleteSplit, utangDelta, utangTotals,
+} from './db.ts';
+
+const led = makeDb();
+migrate(led);
+assert.equal(led.getFirstSync<{ user_version: number }>('PRAGMA user_version')!.user_version, 4);
+
+// The sign comes from the kind, so an entry cannot disagree with itself.
+assert.equal(utangDelta('lent', 1000), 1000, 'lending means they owe you more');
+assert.equal(utangDelta('repaid_to_me', 1000), -1000);
+assert.equal(utangDelta('borrowed', 1000), -1000, 'borrowing means you owe them');
+assert.equal(utangDelta('repaid_by_me', 1000), 1000);
+assert.equal(utangDelta('lent', -1000), 1000, 'a negative amount cannot flip the meaning');
+
+const juan = savePerson(led, { name: 'Juan' });
+const mila = savePerson(led, { name: 'Ate Mila' });
+saveUtang(led, { person_id: juan, kind: 'lent', amount_minor: 150000, date: '2026-11-20' });
+saveUtang(led, { person_id: juan, kind: 'repaid_to_me', amount_minor: 30000, date: '2026-12-01' });
+saveUtang(led, { person_id: mila, kind: 'borrowed', amount_minor: 50000, date: '2026-12-03' });
+
+const ledger = listPeople(led);
+assert.equal(ledger.find((p) => p.id === juan)!.balance_minor, 120000, 'lent less repaid');
+assert.equal(ledger.find((p) => p.id === mila)!.balance_minor, -50000, 'you owe her');
+assert.equal(ledger.find((p) => p.id === juan)!.entries, 2);
+assert.deepEqual(utangTotals(led), { owed_to_you: 120000, you_owe: 50000 });
+
+// Lending is not spending. It must never reach a month total or a budget.
+assert.equal(monthTotals(led, '2026-11').expense, 0, 'lending is not an expense');
+assert.equal(monthTotals(led, '2026-12').income, 0, 'being repaid is not income');
+assert.equal(listTxns(led, {}).length, 0, 'and it is not a record');
+
+// Settling closes the balance whichever way it leaned.
+settlePerson(led, juan, '2026-12-10');
+assert.equal(listPeople(led).find((p) => p.id === juan)!.balance_minor, 0);
+settlePerson(led, mila, '2026-12-10');
+assert.equal(listPeople(led).find((p) => p.id === mila)!.balance_minor, 0);
+settlePerson(led, juan, '2026-12-11');
+assert.equal(listUtang(led, juan).length, 3, 'settling an even balance adds nothing');
+saveUtang(led, { person_id: mila, kind: 'lent', amount_minor: 700, date: '2026-12-12' });
+assert.equal(listPeople(led)[0].id, mila, 'an open balance comes first');
+
+// --- goals ------------------------------------------------------------------
+const laptop = saveGoal(led, { name: 'Laptop', target_minor: 2000000, due: '2027-06-30' });
+addToGoal(led, laptop, 500000);
+addToGoal(led, laptop, 250000);
+assert.equal(listGoals(led)[0].saved_minor, 750000);
+addToGoal(led, laptop, -100000);
+assert.equal(listGoals(led)[0].saved_minor, 650000, 'you can take money back out');
+addToGoal(led, laptop, -99999999);
+assert.equal(listGoals(led)[0].saved_minor, 0, 'but never below nothing');
+saveGoal(led, { id: laptop, name: 'Laptop fund', target_minor: 2500000 });
+assert.equal(listGoals(led)[0].name, 'Laptop fund');
+assert.equal(listGoals(led)[0].saved_minor, 0, 'an edit does not reset the pot');
+const shoes = saveGoal(led, { name: 'Shoes', target_minor: 100 });
+addToGoal(led, shoes, 100);
+assert.equal(listGoals(led)[0].id, laptop, 'what is still open comes first');
+
+// --- tags -------------------------------------------------------------------
+const trip = saveTag(led, 'Trip');
+assert.equal(saveTag(led, 'trip'), trip, 'the same tag, whatever the case');
+assert.equal(saveTag(led, '  Trip  '), trip, 'and whatever the spacing');
+const work = saveTag(led, 'Work');
+assert.equal(listTags(led).length, 2);
+
+const tagged = uuid();
+saveTxn(led, {
+  id: tagged, account_id: 'seed-cash', category_id: 'seed-food',
+  amount_minor: 5000, kind: 'expense', date: '2026-12-04', note: 'lunch',
+});
+setTags(led, tagged, [trip, work]);
+assert.equal(tagsOf(led, tagged).length, 2);
+assert.equal(listTxns(led, { tagId: trip }).length, 1, 'filtering by tag finds it');
+setTags(led, tagged, [work]);
+assert.deepEqual(tagsOf(led, tagged).map((t) => t.name), ['Work'], 'setting replaces the set');
+assert.equal(listTxns(led, { tagId: trip }).length, 0, 'and the old one stops matching');
+setTags(led, tagged, [trip, work]);
+assert.equal(tagsOf(led, tagged).length, 2, 'a tag can come back without doubling');
+
+// --- splits -----------------------------------------------------------------
+const receipt = saveSplit(led, {
+  account_id: 'seed-cash', kind: 'expense', date: '2026-12-05', note: 'Supermarket',
+  parts: [
+    { category_id: 'seed-food', amount_minor: 120000 },
+    { category_id: 'seed-home', amount_minor: 45000 },
+  ],
+});
+assert.equal(getSplit(led, receipt).length, 2);
+assert.equal(monthTotals(led, '2026-12').expense, 5000 + 165000, 'each part counts once, never twice');
+assert.equal(
+  listBudgets(led, '2026-12').find((b) => b.category_id === 'seed-home')!.spent_minor,
+  45000,
+  'and each part lands in its own budget',
+);
+
+saveSplit(led, {
+  group: receipt, account_id: 'seed-cash', kind: 'expense', date: '2026-12-05', note: 'Supermarket',
+  parts: [{ category_id: 'seed-food', amount_minor: 165000 }],
+});
+assert.equal(getSplit(led, receipt).length, 1, 'a dropped part is gone');
+assert.equal(monthTotals(led, '2026-12').expense, 5000 + 165000, 'and the total still adds up');
+
+deleteSplit(led, receipt);
+assert.equal(getSplit(led, receipt).length, 0, 'the parts go together');
+assert.equal(monthTotals(led, '2026-12').expense, 5000);
+undeleteSplit(led, receipt);
+assert.equal(getSplit(led, receipt).length, 1, 'and come back together');
+
+// --- all of it travels in a backup ------------------------------------------
+const phone6 = makeDb();
+migrate(phone6);
+const carried = parseBackup(JSON.stringify(buildBackup(readAll(led))));
+if (!carried.ok) throw new Error(carried.error);
+upsertAll(phone6, carried.backup.data);
+assert.equal(listPeople(phone6).length, 2, 'people travel');
+assert.equal(listPeople(phone6).find((p) => p.id === mila)!.balance_minor, 700, 'with their balance');
+assert.equal(listGoals(phone6).length, 2, 'goals travel');
+assert.equal(listTags(phone6).length, 2, 'tags travel');
+assert.equal(tagsOf(phone6, tagged).length, 2, 'and so does what they are on');
+assert.equal(getSplit(phone6, receipt).length, 1, 'splits travel');
+
+
+// --- what an import would do ------------------------------------------------
+import { previewImport } from './db.ts';
+
+const target = makeDb();
+migrate(target);
+const incoming = parseBackup(JSON.stringify(buildBackup(readAll(led))));
+if (!incoming.ok) throw new Error(incoming.error);
+
+const fresh = previewImport(target, incoming.backup.data);
+assert.equal(fresh.updated, 0, 'nothing here to update yet');
+assert.ok(fresh.added > 0, 'everything is new');
+// The seed account and categories exist on both sides with updated_at 0, so
+// they are already here rather than news.
+assert.ok(fresh.unchanged > 0, 'the seed rows are not new');
+assert.equal(fresh.added + fresh.updated + fresh.unchanged, countRows(incoming.backup),
+  'every row is accounted for exactly once');
+
+upsertAll(target, incoming.backup.data);
+const again = previewImport(target, incoming.backup.data);
+assert.equal(again.added, 0, 'the same file adds nothing the second time');
+assert.equal(again.updated, 0, 'and updates nothing');
+assert.equal(again.unchanged, countRows(incoming.backup), 'it is all already here');
+
+// A row that moved on since the file was written counts as newer.
+saveTxn(led, {
+  id: tagged, account_id: 'seed-cash', category_id: 'seed-food',
+  amount_minor: 7777, kind: 'expense', date: '2026-12-04', note: 'lunch again',
+});
+const movedOn = parseBackup(JSON.stringify(buildBackup(readAll(led))));
+if (!movedOn.ok) throw new Error(movedOn.error);
+assert.equal(previewImport(target, movedOn.backup.data).updated, 1, 'one row moved on');
+
+// The preview must not write anything.
+const before = listTxns(target, {}).length;
+previewImport(target, movedOn.backup.data);
+assert.equal(listTxns(target, {}).length, before, 'a preview changes nothing');
+
+console.log('ok — all checks passed (money, backup, SQL, repeats, transfers, upgrade, calendar, breakdown, projection, rollover, undo, receipts, lock, shortcuts, utang, goals, tags, splits, preview)');

@@ -9,7 +9,8 @@ import { Modal, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   accountBalances, addCategory, getAccount, getMeta, listCategories, listRules,
-  listTxns, readAll, saveAccount, setMeta, softDelete, undelete, upsertAll, type Kind,
+  listGoals, listTxns, previewImport, readAll, saveAccount, setMeta, softDelete, undelete,
+  upsertAll, utangTotals, type Kind,
 } from '@/lib/db';
 import { useQuery } from '@/lib/useQuery';
 import { canLock, lockOn, setLockOn, withoutLocking } from '@/lib/Lock';
@@ -22,6 +23,7 @@ import {
   ScreenHeader, SectionTitle, Segmented, Title, Toggle, useTabSpace, Value,
 } from '@/lib/ui';
 import { backupFilename, buildBackup, countRows, parseBackup, toCsv } from '@/lib/backup';
+import { keepBackup, KEEP, listBackups, readBackup } from '@/lib/history';
 
 export default function Settings() {
   const c = useColors();
@@ -42,6 +44,9 @@ export default function Settings() {
   const rollover = useQuery((db) => getMeta(db, 'rollover', '0') === '1', [tick]) ?? false;
   const remind = useQuery((db) => reminderOn(db), [tick]) ?? true;
   const locked = useQuery((db) => lockOn(db), [tick]) ?? false;
+  const utang = useQuery((db) => utangTotals(db), [tick]) ?? { owed_to_you: 0, you_owe: 0 };
+  const goals = useQuery((db) => listGoals(db), [tick]) ?? [];
+  const kept = useQuery(() => listBackups(), [tick]) ?? [];
   const refresh = () => setTick((t) => t + 1);
 
   async function writeAndShare(name: string, body: string, mime: string) {
@@ -59,7 +64,10 @@ export default function Settings() {
 
   async function exportJson() {
     try {
-      await writeAndShare(backupFilename(), JSON.stringify(buildBackup(readAll(db))), 'application/json');
+      const body = JSON.stringify(buildBackup(readAll(db)));
+      // A copy stays in the app, so a bad import is not the end of the world.
+      keepBackup(backupFilename(), body);
+      await writeAndShare(backupFilename(), body, 'application/json');
       setMeta(db, 'last_export', new Date().toISOString().slice(0, 10));
       refresh();
       refreshReminder(db).catch(() => {});
@@ -77,32 +85,39 @@ export default function Settings() {
     }
   }
 
+  /** Shows what a file would do before it does any of it. */
+  function offerImport(text: string, from: string) {
+    const result = parseBackup(text);
+    if (!result.ok) {
+      toast('Cannot read this file', result.error, 'fail');
+      return;
+    }
+    const total = countRows(result.backup);
+    const { added, updated, unchanged } = previewImport(db, result.backup.data);
+    confirm({
+      title: 'Import this backup?',
+      message: `${from}, ${total} rows.\n\n`
+        + `${added} new, ${updated} newer than what you have, ${unchanged} already here.\n\n`
+        + 'Nothing is removed, and the newest version of each record wins.',
+      actions: [
+        { label: 'Cancel', cancel: true },
+        {
+          label: added + updated === 0 ? 'Import anyway' : `Import ${added + updated}`,
+          onPress: () => {
+            const written = upsertAll(db, result.backup.data);
+            refresh();
+            toast('Import done', `${written} rows written.`);
+          },
+        },
+      ],
+    });
+  }
+
   async function importJson() {
     try {
       const picked = await withoutLocking(() => DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true }));
       if (picked.canceled || !picked.assets?.[0]) return;
-      const result = parseBackup(await new File(picked.assets[0].uri).text());
-      if (!result.ok) {
-        toast('Cannot read this file', result.error, 'fail');
-        return;
-      }
-      const total = countRows(result.backup);
-      confirm({
-        title: 'Import this backup?',
-        message: `It holds ${total} rows from ${result.backup.exportedAt.slice(0, 10)}. `
-          + 'Tabi keeps the newest version of each record, so nothing is lost.',
-        actions: [
-          { label: 'Cancel', cancel: true },
-          {
-            label: 'Import',
-            onPress: () => {
-              const written = upsertAll(db, result.backup.data);
-              refresh();
-              toast('Import done', `${written} of ${total} rows were new or newer.`);
-            },
-          },
-        ],
-      });
+      offerImport(await new File(picked.assets[0].uri).text(), 'From the file you picked');
     } catch (e) {
       toast('Import failed', String(e), 'fail');
     }
@@ -137,6 +152,31 @@ export default function Settings() {
               </View>
               <Ionicons name="chevron-forward" size={18} color={c.subtleFg} />
             </Pressable>
+            <Divider inset={52} />
+            <Pressable onPress={() => router.push('/utang')} style={row}>
+              <CategoryIcon name="people" />
+              <View style={{ flex: 1, gap: 1 }}>
+                <Value>Utang</Value>
+                <Meta style={{ color: c.subtleFg }}>
+                  {utang.owed_to_you === 0 && utang.you_owe === 0
+                    ? 'Who owes you, who you owe'
+                    : `${formatMoney(utang.owed_to_you, symbol)} owed you · ${formatMoney(utang.you_owe, symbol)} you owe`}
+                </Meta>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={c.subtleFg} />
+            </Pressable>
+            <Divider inset={52} />
+            <Pressable onPress={() => router.push('/goals')} style={row}>
+              <CategoryIcon name="flag" />
+              <View style={{ flex: 1, gap: 1 }}>
+                <Value>Goals</Value>
+                <Meta style={{ color: c.subtleFg }}>
+                  {goals.length === 0 ? 'A laptop, a trip, three months of rent'
+                    : `${goals.length} ${goals.length === 1 ? 'goal' : 'goals'}`}
+                </Meta>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={c.subtleFg} />
+            </Pressable>
           </Card>
         </Enter>
 
@@ -156,6 +196,36 @@ export default function Settings() {
             <Meta style={{ color: lastExport ? c.mutedFg : c.destructive }}>
               {lastExport ? `Last export · ${formatDate(lastExport)}` : 'Never exported'}
             </Meta>
+
+            {kept.length > 0 && (
+              <>
+                <Divider />
+                <Meta style={{ color: c.subtleFg }}>
+                  Tabi keeps the last {KEEP} exports here, so a bad import can be undone.
+                </Meta>
+                {kept.map((k) => (
+                  <Pressable
+                    key={k.name}
+                    onPress={() => {
+                      const body = readBackup(k.name);
+                      if (!body) {
+                        toast('That copy is gone', undefined, 'warn');
+                        return;
+                      }
+                      offerImport(body, `From your copy of ${formatDate(k.date)}`);
+                    }}
+                    style={({ pressed }) => ({
+                      flexDirection: 'row', alignItems: 'center', gap: space.md,
+                      paddingVertical: 10, opacity: pressed ? 0.55 : 1,
+                    })}
+                  >
+                    <Ionicons name="time-outline" size={18} color={c.subtleFg} />
+                    <Value style={{ flex: 1 }}>{formatDate(k.date)}</Value>
+                    <Meta style={{ color: c.fg }}>Restore</Meta>
+                  </Pressable>
+                ))}
+              </>
+            )}
           </Card>
         </Enter>
 

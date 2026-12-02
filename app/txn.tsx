@@ -2,10 +2,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import {
-  commonAmounts, deleteTransfer, getMeta, getTransfer, getTxn, guessCategory,
-  lastUsedCategory, listAccounts,
+  commonAmounts, deleteSplit, deleteTransfer, getMeta, getSplit, getTransfer,
+  getTxn, guessCategory, lastUsedCategory, listAccounts, listTags, saveSplit,
+  saveTag, setTags, tagsOf, undeleteSplit,
   listCategories, saveTransfer, saveTxn, softDelete, undelete, undeleteTransfer,
   uuid, type Kind,
 } from '@/lib/db';
@@ -15,7 +16,7 @@ import { scanReceipt } from '@/lib/scan';
 import { confirm, toast } from '@/lib/feedback';
 import { formatDate, formatMoney, parseAmount, toInput, todayIso } from '@/lib/money';
 import { radius, space, type, useColors } from '@/lib/theme';
-import { Button, CategoryIcon, Chip, Enter, Input, Label, Meta, SectionTitle, Segmented } from '@/lib/ui';
+import { Button, CategoryIcon, Chip, Enter, Input, Label, Meta, SectionTitle, Segmented, Value } from '@/lib/ui';
 
 type Mode = Kind | 'transfer';
 
@@ -36,6 +37,12 @@ export default function TxnScreen() {
   const [group, setGroup] = useState<string | null>(null);
   const [pickingDate, setPickingDate] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [tagIds, setTagIds] = useState<string[]>([]);
+  const [newTag, setNewTag] = useState('');
+  // null means one record. A list means the receipt is split across categories.
+  const [parts, setParts] = useState<{ categoryId: string | null; amount: string }[] | null>(null);
+  const [splitGroup, setSplitGroup] = useState<string | null>(null);
+  const [pickingPart, setPickingPart] = useState<number | null>(null);
 
   const kind: Kind = mode === 'transfer' ? 'expense' : mode;
   const symbol = useQuery((db) => getMeta(db, 'currency', '₱')) ?? '₱';
@@ -43,6 +50,7 @@ export default function TxnScreen() {
   const categories = useQuery((db) => listCategories(db, kind), [kind]) ?? [];
   const source = id ?? copy;
   const existing = useQuery((db) => (source ? getTxn(db, source) : null), [source]);
+  const allTags = useQuery((db) => listTags(db), [tagIds.length]) ?? [];
   const shortcuts = useQuery(
     (db) => commonAmounts(db, kind, categoryId),
     [kind, categoryId],
@@ -66,6 +74,13 @@ export default function TxnScreen() {
     setMode(existing.kind);
     setCategoryId(existing.category_id);
     setAccountId(existing.account_id);
+    setTagIds(tagsOf(db, existing.id).map((t) => t.id));
+    if (existing.split_group) {
+      setSplitGroup(existing.split_group);
+      setParts(getSplit(db, existing.split_group).map((p) => ({
+        categoryId: p.category_id, amount: toInput(p.amount_minor),
+      })));
+    }
   }, [existing?.id]);
 
   useEffect(() => {
@@ -89,33 +104,61 @@ export default function TxnScreen() {
     setCategoryId(categories.find((x) => x.id === last)?.id ?? categories[0].id);
   }, [mode, kind, categories.length]);
 
-  const minor = parseAmount(amount);
   const transfer = mode === 'transfer';
+  // While splitting, the amount is the parts added up. Nothing to reconcile.
+  const partTotal = (parts ?? []).reduce((n, p) => n + (parseAmount(p.amount) ?? 0), 0);
+  const minor = parts ? (partTotal > 0 ? partTotal : null) : parseAmount(amount);
   const canSave = minor !== null && !!accountId
     && (!transfer || (!!toId && toId !== accountId));
   const tone = transfer ? c.mutedFg : mode === 'income' ? c.success : c.fg;
+  const categoryName = (cid: string | null) =>
+    categories.find((x) => x.id === cid)?.name ?? 'Pick one';
 
   function save() {
-    if (!canSave || !accountId || minor === null) return;
-    if (transfer && toId) {
+    if (!canSave || !accountId) return;
+
+    if (transfer && toId && minor !== null) {
       saveTransfer(db, {
         group: group ?? undefined,
         from_id: accountId, to_id: toId,
         amount_minor: minor, date, note: note.trim(),
       });
       toast(id ? 'Transfer saved' : 'Money moved');
-    } else {
-      saveTxn(db, {
-        id: id ?? uuid(),
-        account_id: accountId,
-        category_id: categoryId,
-        amount_minor: minor,
-        kind,
-        date,
-        note: note.trim(),
-      });
-      toast(id ? 'Record saved' : kind === 'income' ? 'Income added' : 'Expense added');
+      router.back();
+      return;
     }
+
+    if (parts) {
+      // A split is several records sharing a group, so each part lands in its
+      // own category and every total that already sums records keeps working.
+      const group = saveSplit(db, {
+        group: splitGroup ?? undefined,
+        account_id: accountId, kind, date, note: note.trim(),
+        parts: parts.map((p) => ({
+          category_id: p.categoryId,
+          amount_minor: parseAmount(p.amount) ?? 0,
+        })).filter((p) => p.amount_minor > 0),
+      });
+      // Tags go on every part: the receipt was one trip, however it is split.
+      for (const part of getSplit(db, group)) setTags(db, part.id, tagIds);
+      toast('Split saved', `${parts.length} categories`);
+      router.back();
+      return;
+    }
+
+    if (minor === null) return;
+    const savedId = id ?? uuid();
+    saveTxn(db, {
+      id: savedId,
+      account_id: accountId,
+      category_id: categoryId,
+      amount_minor: minor,
+      kind,
+      date,
+      note: note.trim(),
+    });
+    setTags(db, savedId, tagIds);
+    toast(id ? 'Record saved' : kind === 'income' ? 'Income added' : 'Expense added');
     router.back();
   }
 
@@ -177,7 +220,9 @@ export default function TxnScreen() {
           destructive: true,
           onPress: () => {
             const group = existing?.transfer_group;
+            const split = existing?.split_group;
             if (group) deleteTransfer(db, group);
+            else if (split) deleteSplit(db, split);
             else softDelete(db, 'txns', id);
             router.back();
             // The row never left the table, so undo is the flag back.
@@ -185,6 +230,7 @@ export default function TxnScreen() {
               label: 'Undo',
               onPress: () => {
                 if (group) undeleteTransfer(db, group);
+                else if (split) undeleteSplit(db, split);
                 else undelete(db, 'txns', id);
               },
             });
@@ -220,8 +266,9 @@ export default function TxnScreen() {
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }}>
           <Text style={[type.display, { fontSize: 40, color: tone }]}>{symbol}</Text>
           <TextInput
-            value={amount}
+            value={parts ? toInput(partTotal) : amount}
             onChangeText={setAmount}
+            editable={!parts}
             keyboardType="decimal-pad"
             placeholder="0"
             placeholderTextColor={c.subtleFg}
@@ -305,9 +352,79 @@ export default function TxnScreen() {
               so it stays out of the month totals.
             </Label>
           </Enter>
+        ) : parts ? (
+          <View>
+            <SectionTitle
+              count={parts.length}
+              right={
+                <Pressable onPress={() => { setParts(null); setAmount(toInput(partTotal)); }} hitSlop={10}>
+                  <Meta style={{ color: c.destructive }}>Stop splitting</Meta>
+                </Pressable>
+              }
+            >
+              Split
+            </SectionTitle>
+            <View style={{ gap: space.sm }}>
+              {parts.map((part, i) => (
+                <View key={i} style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
+                  <Pressable
+                    onPress={() => setPickingPart(i)}
+                    style={({ pressed }) => ({
+                      flex: 1, backgroundColor: c.fill, borderRadius: radius.md,
+                      paddingHorizontal: space.lg, paddingVertical: 13, opacity: pressed ? 0.6 : 1,
+                    })}
+                  >
+                    <Value numberOfLines={1}>{categoryName(part.categoryId)}</Value>
+                  </Pressable>
+                  <Input
+                    value={part.amount}
+                    onChangeText={(v) => setParts((ps) =>
+                      ps!.map((p, j) => (j === i ? { ...p, amount: v } : p)))}
+                    keyboardType="decimal-pad"
+                    placeholder="0.00"
+                    style={[type.num, { width: 110, textAlign: 'right' }]}
+                  />
+                  {parts.length > 1 && (
+                    <Pressable
+                      hitSlop={10}
+                      onPress={() => setParts((ps) => ps!.filter((_, j) => j !== i))}
+                    >
+                      <Ionicons name="close-circle" size={22} color={c.subtleFg} />
+                    </Pressable>
+                  )}
+                </View>
+              ))}
+            </View>
+            <View style={{ marginTop: space.md }}>
+              <Button
+                title="Add a part"
+                variant="outline"
+                icon="add"
+                onPress={() => setParts((ps) => [...ps!, { categoryId: null, amount: '' }])}
+              />
+            </View>
+          </View>
         ) : (
           <View>
-            <SectionTitle count={categories.length}>Category</SectionTitle>
+            <SectionTitle
+              count={categories.length}
+              right={
+                <Pressable
+                  hitSlop={10}
+                  onPress={() => {
+                    // Carry the amount typed so far into the first part.
+                    setParts([
+                      { categoryId, amount },
+                      { categoryId: null, amount: '' },
+                    ]);
+                  }}
+                >
+                  <Meta style={{ color: c.fg }}>Split</Meta>
+                </Pressable>
+              }
+            >
+              Category
+            </SectionTitle>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
               {categories.map((cat) => {
                 const on = cat.id === categoryId;
@@ -359,7 +476,83 @@ export default function TxnScreen() {
           <SectionTitle>Note</SectionTitle>
           <Input value={note} onChangeText={setNote} placeholder="What was it for?" returnKeyType="done" />
         </View>
+
+        {/* Tags cut across categories: one trip, one project, one person. */}
+        <View>
+          <SectionTitle count={tagIds.length || undefined}>Tags</SectionTitle>
+          {allTags.length > 0 && (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, marginBottom: space.sm }}>
+              {allTags.map((t) => {
+                const on = tagIds.includes(t.id);
+                return (
+                  <Chip
+                    key={t.id}
+                    label={t.name}
+                    on={on}
+                    onPress={() => setTagIds((ids) =>
+                      on ? ids.filter((x) => x !== t.id) : [...ids, t.id])}
+                  />
+                );
+              })}
+            </View>
+          )}
+          <View style={{ flexDirection: 'row', gap: space.sm }}>
+            <Input
+              value={newTag}
+              onChangeText={setNewTag}
+              placeholder="New tag"
+              autoCapitalize="words"
+              style={{ flex: 1 }}
+            />
+            <Button
+              title="Add"
+              variant="outline"
+              disabled={!newTag.trim()}
+              onPress={() => {
+                const made = saveTag(db, newTag);
+                setTagIds((ids) => (ids.includes(made) ? ids : [...ids, made]));
+                setNewTag('');
+              }}
+            />
+          </View>
+        </View>
       </ScrollView>
+
+      {/* Which category one part of a split belongs to. */}
+      <Modal
+        visible={pickingPart !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPickingPart(null)}
+      >
+        <Pressable
+          onPress={() => setPickingPart(null)}
+          style={{ flex: 1, backgroundColor: c.scrim, justifyContent: 'center', padding: space.lg }}
+        >
+          <Pressable onPress={(e) => e.stopPropagation()}>
+            <View style={{
+              backgroundColor: c.card, borderRadius: radius.xl, padding: space.lg, gap: space.md,
+            }}>
+              <SectionTitle>Category for this part</SectionTitle>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
+                {categories.map((cat) => (
+                  <Chip
+                    key={cat.id}
+                    label={cat.name}
+                    on={parts?.[pickingPart ?? 0]?.categoryId === cat.id}
+                    onPress={() => {
+                      setParts((ps) => ps!.map((p, j) =>
+                        (j === pickingPart ? { ...p, categoryId: cat.id } : p)));
+                      setPickingPart(null);
+                    }}
+                    icon={<CategoryIcon name={cat.icon} size={11} color={c.mutedFg} tint="transparent" />}
+                  />
+                ))}
+              </View>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {/* Pinned, so Save is reachable with the keyboard up. */}
       <View style={{

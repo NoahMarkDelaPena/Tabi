@@ -17,6 +17,8 @@ export type Txn = {
   amount_minor: number; kind: Kind; date: string; note: string;
   /** Set on both halves of a transfer. Null on an ordinary record. */
   transfer_group: string | null;
+  /** Set on every part of a split record. Null when it stands alone. */
+  split_group: string | null;
   updated_at: number; deleted: number;
 };
 export type Budget = {
@@ -133,6 +135,63 @@ export const MIGRATIONS: ((db: SQLiteDatabase) => void)[] = [
   function v3(db) {
     db.execSync(`ALTER TABLE txns ADD COLUMN transfer_group TEXT`);
     db.execSync(`CREATE INDEX txns_transfer ON txns (transfer_group)`);
+  },
+
+  function v4(db) {
+    db.execSync(`
+      -- Utang: a ledger per person. Lending is not spending, so it lives
+      -- apart from txns and never touches a month total.
+      CREATE TABLE people (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        deleted INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE utang (
+        id TEXT PRIMARY KEY NOT NULL,
+        person_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        amount_minor INTEGER NOT NULL,
+        date TEXT NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        updated_at INTEGER NOT NULL,
+        deleted INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX utang_person ON utang (person_id);
+
+      CREATE TABLE goals (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL,
+        target_minor INTEGER NOT NULL,
+        saved_minor INTEGER NOT NULL DEFAULT 0,
+        due TEXT,
+        updated_at INTEGER NOT NULL,
+        deleted INTEGER NOT NULL DEFAULT 0
+      );
+
+      CREATE TABLE tags (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        deleted INTEGER NOT NULL DEFAULT 0
+      );
+      -- The id is derived from both sides, so the same pair cannot land twice
+      -- and a backup upserts it like every other row.
+      CREATE TABLE txn_tags (
+        id TEXT PRIMARY KEY NOT NULL,
+        txn_id TEXT NOT NULL,
+        tag_id TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        deleted INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX txn_tags_txn ON txn_tags (txn_id);
+      CREATE INDEX txn_tags_tag ON txn_tags (tag_id);
+    `);
+    // A split is several records sharing a group, the way a transfer is two.
+    // Each half carries its own category and amount, so every total that
+    // already sums txns keeps working with nothing added to it.
+    db.execSync(`ALTER TABLE txns ADD COLUMN split_group TEXT`);
+    db.execSync(`CREATE INDEX txns_split ON txns (split_group)`);
   },
 ];
 
@@ -270,13 +329,17 @@ export type TxnRow = Txn & { category_name: string | null; icon: string | null; 
 
 export function listTxns(
   db: SQLiteDatabase,
-  opts: { month?: string; kind?: Kind; search?: string; limit?: number; categoryId?: string } = {},
+  opts: { month?: string; kind?: Kind; search?: string; limit?: number; categoryId?: string; tagId?: string } = {},
 ): TxnRow[] {
   const where = ['t.deleted = 0'];
   const args: (string | number)[] = [];
   if (opts.month) { where.push(`t.date LIKE ?`); args.push(`${opts.month}-%`); }
   if (opts.kind) { where.push(`t.kind = ?`); args.push(opts.kind); }
   if (opts.categoryId) { where.push(`t.category_id = ?`); args.push(opts.categoryId); }
+  if (opts.tagId) {
+    where.push(`EXISTS (SELECT 1 FROM txn_tags x WHERE x.txn_id = t.id AND x.tag_id = ? AND x.deleted = 0)`);
+    args.push(opts.tagId);
+  }
   if (opts.search?.trim()) {
     where.push(`(t.note LIKE ? OR c.name LIKE ?)`);
     const q = `%${opts.search.trim()}%`;
@@ -298,7 +361,7 @@ export const getTxn = (db: SQLiteDatabase, id: string) =>
   db.getFirstSync<Txn>(`SELECT * FROM txns WHERE id = ?`, [id]);
 
 /** An ordinary record. A transfer goes through saveTransfer instead. */
-export function saveTxn(db: SQLiteDatabase, t: Omit<Txn, 'updated_at' | 'deleted' | 'transfer_group'>) {
+export function saveTxn(db: SQLiteDatabase, t: Omit<Txn, 'updated_at' | 'deleted' | 'transfer_group' | 'split_group'>) {
   db.runSync(
     `INSERT INTO txns (id, account_id, category_id, amount_minor, kind, date, note, updated_at, deleted)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
@@ -556,7 +619,8 @@ export function runRecurring(db: SQLiteDatabase, today = todayIso()): number {
 
 // --------------------------------------------------------- backup read/write
 
-export const TABLES = ['accounts', 'categories', 'txns', 'budgets', 'recurring'] as const;
+export const TABLES = ['accounts', 'categories', 'txns', 'budgets', 'recurring',
+  'people', 'utang', 'goals', 'tags', 'txn_tags'] as const;
 export type TableName = (typeof TABLES)[number];
 
 export function readAll(db: SQLiteDatabase): Record<TableName, any[]> {
@@ -569,10 +633,15 @@ const COLUMNS: Record<TableName, string[]> = {
   accounts: ['id', 'name', 'type', 'opening_minor', 'updated_at', 'deleted'],
   categories: ['id', 'name', 'icon', 'kind', 'updated_at', 'deleted'],
   txns: ['id', 'account_id', 'category_id', 'amount_minor', 'kind', 'date', 'note',
-    'transfer_group', 'updated_at', 'deleted'],
+    'transfer_group', 'split_group', 'updated_at', 'deleted'],
   budgets: ['id', 'category_id', 'month', 'amount_minor', 'updated_at', 'deleted'],
   recurring: ['id', 'account_id', 'category_id', 'amount_minor', 'kind', 'note',
     'every', 'day', 'start_date', 'last_run', 'updated_at', 'deleted'],
+  people: ['id', 'name', 'updated_at', 'deleted'],
+  utang: ['id', 'person_id', 'kind', 'amount_minor', 'date', 'note', 'updated_at', 'deleted'],
+  goals: ['id', 'name', 'target_minor', 'saved_minor', 'due', 'updated_at', 'deleted'],
+  tags: ['id', 'name', 'updated_at', 'deleted'],
+  txn_tags: ['id', 'txn_id', 'tag_id', 'updated_at', 'deleted'],
 };
 
 /**
@@ -597,4 +666,261 @@ export function upsertAll(db: SQLiteDatabase, data: Record<TableName, any[]>): n
     }
   });
   return written;
+}
+
+// --------------------------------------------------------------------- utang
+
+/** What a ledger entry does to the balance between you and one person. */
+export type UtangKind = 'lent' | 'repaid_to_me' | 'borrowed' | 'repaid_by_me';
+
+/**
+ * Positive means they owe you more. The sign comes from the kind, so an
+ * entry can never disagree with itself.
+ */
+export const UTANG_SIGN: Record<UtangKind, 1 | -1> = {
+  lent: 1,
+  repaid_to_me: -1,
+  borrowed: -1,
+  repaid_by_me: 1,
+};
+
+export const utangDelta = (kind: UtangKind, amount_minor: number) =>
+  UTANG_SIGN[kind] * Math.abs(amount_minor);
+
+export type Person = {
+  id: string; name: string; updated_at: number; deleted: number;
+};
+export type Utang = {
+  id: string; person_id: string; kind: UtangKind; amount_minor: number;
+  date: string; note: string; updated_at: number; deleted: number;
+};
+export type PersonRow = Person & { balance_minor: number; entries: number };
+
+const BALANCE = `SUM(CASE u.kind
+      WHEN 'lent' THEN u.amount_minor
+      WHEN 'repaid_by_me' THEN u.amount_minor
+      ELSE -u.amount_minor END)`;
+
+/** Everyone with an open balance first, then the settled ones. */
+export function listPeople(db: SQLiteDatabase): PersonRow[] {
+  return db.getAllSync<PersonRow>(
+    `SELECT p.*,
+            COALESCE((SELECT ${BALANCE} FROM utang u
+                      WHERE u.person_id = p.id AND u.deleted = 0), 0) AS balance_minor,
+            COALESCE((SELECT COUNT(*) FROM utang u
+                      WHERE u.person_id = p.id AND u.deleted = 0), 0) AS entries
+     FROM people p
+     WHERE p.deleted = 0
+     ORDER BY (balance_minor = 0), ABS(balance_minor) DESC, p.name`,
+  );
+}
+
+export const listUtang = (db: SQLiteDatabase, personId: string) =>
+  db.getAllSync<Utang>(
+    `SELECT * FROM utang WHERE person_id = ? AND deleted = 0
+     ORDER BY date DESC, updated_at DESC`, [personId],
+  );
+
+export function savePerson(db: SQLiteDatabase, p: { id?: string; name: string }) {
+  const id = p.id ?? uuid();
+  db.runSync(
+    `INSERT INTO people (id, name, updated_at, deleted) VALUES (?, ?, ?, 0)
+     ON CONFLICT(id) DO UPDATE SET name = excluded.name,
+       updated_at = excluded.updated_at, deleted = 0`,
+    [id, p.name.trim(), now()],
+  );
+  return id;
+}
+
+export function saveUtang(db: SQLiteDatabase, u: {
+  id?: string; person_id: string; kind: UtangKind;
+  amount_minor: number; date: string; note?: string;
+}) {
+  db.runSync(
+    `INSERT INTO utang (id, person_id, kind, amount_minor, date, note, updated_at, deleted)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+     ON CONFLICT(id) DO UPDATE SET
+       person_id = excluded.person_id, kind = excluded.kind,
+       amount_minor = excluded.amount_minor, date = excluded.date,
+       note = excluded.note, updated_at = excluded.updated_at, deleted = 0`,
+    [u.id ?? uuid(), u.person_id, u.kind, Math.abs(u.amount_minor), u.date, u.note ?? '', now()],
+  );
+}
+
+/** One entry that brings the balance to nothing, whichever way it leaned. */
+export function settlePerson(db: SQLiteDatabase, personId: string, date: string) {
+  const person = listPeople(db).find((p) => p.id === personId);
+  if (!person || person.balance_minor === 0) return;
+  saveUtang(db, {
+    person_id: personId,
+    kind: person.balance_minor > 0 ? 'repaid_to_me' : 'repaid_by_me',
+    amount_minor: Math.abs(person.balance_minor),
+    date,
+    note: 'Settled up',
+  });
+}
+
+/** What you are owed, and what you owe, across everyone. */
+export function utangTotals(db: SQLiteDatabase) {
+  const people = listPeople(db);
+  return {
+    owed_to_you: people.filter((p) => p.balance_minor > 0)
+      .reduce((n, p) => n + p.balance_minor, 0),
+    you_owe: people.filter((p) => p.balance_minor < 0)
+      .reduce((n, p) => n - p.balance_minor, 0),
+  };
+}
+
+// --------------------------------------------------------------------- goals
+
+export type Goal = {
+  id: string; name: string; target_minor: number; saved_minor: number;
+  due: string | null; updated_at: number; deleted: number;
+};
+
+export const listGoals = (db: SQLiteDatabase) =>
+  db.getAllSync<Goal>(
+    `SELECT * FROM goals WHERE deleted = 0
+     ORDER BY (saved_minor >= target_minor), COALESCE(due, '9999'), name`,
+  );
+
+export function saveGoal(db: SQLiteDatabase, g: {
+  id?: string; name: string; target_minor: number; saved_minor?: number; due?: string | null;
+}) {
+  const id = g.id ?? uuid();
+  db.runSync(
+    `INSERT INTO goals (id, name, target_minor, saved_minor, due, updated_at, deleted)
+     VALUES (?, ?, ?, ?, ?, ?, 0)
+     ON CONFLICT(id) DO UPDATE SET
+       name = excluded.name, target_minor = excluded.target_minor,
+       due = excluded.due, updated_at = excluded.updated_at, deleted = 0`,
+    [id, g.name.trim(), g.target_minor, g.saved_minor ?? 0, g.due ?? null, now()],
+  );
+  return id;
+}
+
+/** ponytail: a running total, not a list of deposits. Nobody has asked to see
+ *  the history of a goal, and a number you can nudge is the whole feature. */
+export function addToGoal(db: SQLiteDatabase, id: string, minor: number) {
+  db.runSync(
+    `UPDATE goals SET saved_minor = MAX(0, saved_minor + ?), updated_at = ? WHERE id = ?`,
+    [minor, now(), id],
+  );
+}
+
+// ---------------------------------------------------------------------- tags
+
+export type Tag = { id: string; name: string; updated_at: number; deleted: number };
+
+export const listTags = (db: SQLiteDatabase) =>
+  db.getAllSync<Tag>(`SELECT * FROM tags WHERE deleted = 0 ORDER BY name`);
+
+export function saveTag(db: SQLiteDatabase, name: string) {
+  const clean = name.trim();
+  const already = db.getFirstSync<{ id: string }>(
+    `SELECT id FROM tags WHERE deleted = 0 AND name = ? COLLATE NOCASE`, [clean],
+  );
+  if (already) return already.id;
+  const id = uuid();
+  db.runSync(`INSERT INTO tags (id, name, updated_at, deleted) VALUES (?, ?, ?, 0)`,
+    [id, clean, now()]);
+  return id;
+}
+
+export const tagsOf = (db: SQLiteDatabase, txnId: string) =>
+  db.getAllSync<Tag>(
+    `SELECT t.* FROM tags t JOIN txn_tags x ON x.tag_id = t.id
+     WHERE x.txn_id = ? AND x.deleted = 0 AND t.deleted = 0 ORDER BY t.name`,
+    [txnId],
+  );
+
+/** Replaces the whole set for one record, so the screen can just hand it over. */
+export function setTags(db: SQLiteDatabase, txnId: string, tagIds: string[]) {
+  db.withTransactionSync(() => {
+    db.runSync(`UPDATE txn_tags SET deleted = 1, updated_at = ? WHERE txn_id = ?`, [now(), txnId]);
+    for (const tagId of tagIds) {
+      db.runSync(
+        `INSERT INTO txn_tags (id, txn_id, tag_id, updated_at, deleted) VALUES (?, ?, ?, ?, 0)
+         ON CONFLICT(id) DO UPDATE SET deleted = 0, updated_at = excluded.updated_at`,
+        [`${txnId}|${tagId}`, txnId, tagId, now()],
+      );
+    }
+  });
+}
+
+// -------------------------------------------------------------------- splits
+
+export type SplitPart = { category_id: string | null; amount_minor: number };
+
+/**
+ * One receipt across several categories, as several records sharing a group —
+ * the same shape as a transfer.
+ *
+ * Every total in the app already sums txns, so a split needs nothing added to
+ * any of them. A parent row with children underneath would have been counted
+ * twice by every one.
+ */
+export function saveSplit(db: SQLiteDatabase, s: {
+  group?: string; account_id: string; kind: Kind; date: string; note: string;
+  parts: SplitPart[];
+}): string {
+  const group = s.group ?? uuid();
+  db.withTransactionSync(() => {
+    // Parts can be removed between edits, so clear the group and write it
+    // again. A dropped part also loses its group: left in it, undoing a later
+    // delete of the split would bring back a part you took out on purpose.
+    db.runSync(
+      `UPDATE txns SET deleted = 1, split_group = NULL, updated_at = ? WHERE split_group = ?`,
+      [now(), group],
+    );
+    s.parts.forEach((part, i) => {
+      db.runSync(
+        `INSERT INTO txns (id, account_id, category_id, amount_minor, kind, date, note,
+                           transfer_group, split_group, updated_at, deleted)
+         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 0)
+         ON CONFLICT(id) DO UPDATE SET
+           account_id = excluded.account_id, category_id = excluded.category_id,
+           amount_minor = excluded.amount_minor, kind = excluded.kind,
+           date = excluded.date, note = excluded.note,
+           split_group = excluded.split_group,
+           updated_at = excluded.updated_at, deleted = 0`,
+        [`${group}:${i}`, s.account_id, part.category_id, Math.abs(part.amount_minor),
+          s.kind, s.date, s.note, group, now()],
+      );
+    });
+  });
+  return group;
+}
+
+export const getSplit = (db: SQLiteDatabase, group: string) =>
+  db.getAllSync<Txn>(
+    `SELECT * FROM txns WHERE split_group = ? AND deleted = 0 ORDER BY id`, [group],
+  );
+
+/** The parts of a split go together: half a receipt is not a record. */
+export function deleteSplit(db: SQLiteDatabase, group: string) {
+  db.runSync(`UPDATE txns SET deleted = 1, updated_at = ? WHERE split_group = ?`, [now(), group]);
+}
+
+export function undeleteSplit(db: SQLiteDatabase, group: string) {
+  db.runSync(`UPDATE txns SET deleted = 0, updated_at = ? WHERE split_group = ?`, [now(), group]);
+}
+
+/**
+ * What an import would do, without doing it. Same rule as upsertAll: a row
+ * wins when it is at least as new as the one already here.
+ */
+export function previewImport(db: SQLiteDatabase, data: Record<TableName, any[]>) {
+  let added = 0, updated = 0, unchanged = 0;
+  for (const table of TABLES) {
+    for (const row of data[table] ?? []) {
+      const here = db.getFirstSync<{ updated_at: number }>(
+        `SELECT updated_at FROM ${table} WHERE id = ?`, [row.id],
+      );
+      if (!here) added += 1;
+      else if ((row.updated_at ?? 0) > here.updated_at) updated += 1;
+      else unchanged += 1;
+    }
+  }
+  return { added, updated, unchanged };
 }
