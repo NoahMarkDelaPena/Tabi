@@ -293,6 +293,45 @@ that already sums records keeps working and nothing is counted twice. Drop a
 part while editing and it leaves the group for good, so undoing a later delete
 cannot bring it back.
 
+## Looking at more than one month
+
+The breakdown takes a **month, a year or all time**. In a month it also draws
+a heatmap: every day shaded by what it cost, in five steps rather than a
+gradient, because the eye cannot read a continuous scale off a 30px square.
+
+`-31` is used as the upper bound of a month. No real `YYYY-MM-DD` sorts above
+it inside its own month, so February needs no special case.
+
+## Accounts
+
+Tap one in More. It shows the balance, what it opened at, what has moved since,
+and everything that went through it — transfers included, from both sides.
+Renaming, the opening balance and deleting all live there now.
+
+## Size
+
+An APK is universal by default, so every native library ships four times over:
+`arm64-v8a`, `armeabi-v7a`, `x86` and `x86_64`. React Native, Hermes, SQLite
+and the ML Kit text models are all native, so that is most of the download.
+
+| Lever | Where |
+|---|---|
+| arm64-v8a only | `plugins/withArm64Only.js` |
+| ProGuard and resource shrinking | `expo-build-properties` in app.json |
+| One icon font, not nineteen | `import Ionicons from '@expo/vector-icons/Ionicons'` |
+
+That last one halved the JavaScript bundle, 7.8 MB to 3.9 MB. The barrel
+import pulls in every icon family's font file; the direct one does not.
+
+Dropping the other ABIs means no emulator build and nothing for 32-bit
+handsets. Take the plugin out of app.json if you ever need those.
+
+**Still unresolved:** `@react-native-ml-kit/text-recognition` pulls in five
+on-device models — Latin, Chinese, Devanagari, Japanese and Korean — and its
+Java references all five, so the four you will never use cannot simply be
+excluded in Gradle. They are tens of megabytes. Patching the module is the
+next move if the size still matters.
+
 ## Not done yet
 
 Receipt photos. Rollover only looks one month back. A goal keeps a running total, not a list

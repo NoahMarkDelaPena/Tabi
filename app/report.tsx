@@ -1,9 +1,13 @@
+import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
-import { useRouter } from 'expo-router';
-import { getMeta, spendByCategory, type Kind } from '@/lib/db';
+import { dailySpend, getMeta, spendByCategory, type Kind } from '@/lib/db';
 import { useQuery } from '@/lib/useQuery';
-import { changePct, formatMoney, formatMonth, monthOf, shiftMonth, todayIso } from '@/lib/money';
+import { Heatmap } from '@/lib/Heatmap';
+import {
+  allRange, changePct, formatMoney, formatMonth, monthOf, monthRange, shiftMonth,
+  shiftYear, todayIso, yearOf, yearRange,
+} from '@/lib/money';
 import { NumberFlow } from '@/lib/NumberFlow';
 import { space, useColors } from '@/lib/theme';
 import {
@@ -11,21 +15,38 @@ import {
   Progress, SectionTitle, Segmented, Value,
 } from '@/lib/ui';
 
+type Span = 'month' | 'year' | 'all';
+
 export default function Report() {
   const c = useColors();
   const router = useRouter();
+  const [span, setSpan] = useState<Span>('month');
   const [month, setMonth] = useState(monthOf(todayIso()));
+  const [year, setYear] = useState(yearOf(todayIso()));
   const [kind, setKind] = useState<Kind>('expense');
 
-  const symbol = useQuery((db) => getMeta(db, 'currency', '₱')) ?? '₱';
-  const rows = useQuery((db) => spendByCategory(db, month, kind), [month, kind]) ?? [];
+  // One span, whatever the picker says. Everything below reads this.
+  const range = span === 'month' ? monthRange(month)
+    : span === 'year' ? yearRange(year) : allRange();
+  const earlier = span === 'month' ? monthRange(shiftMonth(month, -1))
+    : span === 'year' ? yearRange(shiftYear(year, -1)) : null;
 
-  const before = useQuery((db) => spendByCategory(db, shiftMonth(month, -1), kind), [month, kind]) ?? [];
+  const symbol = useQuery((db) => getMeta(db, 'currency', '₱')) ?? '₱';
+  const rows = useQuery((db) => spendByCategory(db, range, kind), [range.from, range.to, kind]) ?? [];
+  const before = useQuery(
+    (db) => (earlier ? spendByCategory(db, earlier, kind) : []),
+    [earlier?.from, kind],
+  ) ?? [];
+  const days = useQuery(
+    (db) => (span === 'month' ? dailySpend(db, range.from, range.to) : []),
+    [range.from, span],
+  ) ?? [];
 
   const total = rows.reduce((n, r) => n + r.total_minor, 0);
   const beforeTotal = before.reduce((n, r) => n + r.total_minor, 0);
   const biggest = rows[0]?.total_minor ?? 0;
-  const change = changePct(total, beforeTotal);
+  const change = earlier ? changePct(total, beforeTotal) : null;
+  const heat = new Map(days.map((d) => [d.date, d.total_minor]));
 
   return (
     <ScrollView
@@ -34,15 +55,34 @@ export default function Report() {
       showsVerticalScrollIndicator={false}
     >
       <Enter>
+        <Segmented<Span>
+          value={span}
+          onChange={setSpan}
+          options={[
+            { value: 'month', label: 'Month' },
+            { value: 'year', label: 'Year' },
+            { value: 'all', label: 'All time' },
+          ]}
+        />
+      </Enter>
+
+      {span === 'month' && (
         <MonthNav
           label={formatMonth(month)}
           onPrev={() => setMonth(shiftMonth(month, -1))}
           onNext={() => setMonth(shiftMonth(month, 1))}
         />
-      </Enter>
+      )}
+      {span === 'year' && (
+        <MonthNav
+          label={year}
+          onPrev={() => setYear(shiftYear(year, -1))}
+          onNext={() => setYear(shiftYear(year, 1))}
+        />
+      )}
 
       <Enter delay={40} style={{ alignItems: 'center' }}>
-        <Label>{kind === 'expense' ? 'Spent this month' : 'Earned this month'}</Label>
+        <Label>{kind === 'expense' ? 'Spent' : 'Earned'} · {range.label}</Label>
         <View style={{ marginTop: space.xs }}>
           <NumberFlow
             value={formatMoney(total, symbol)}
@@ -61,7 +101,7 @@ export default function Report() {
             // Spending more is bad news; earning more is good news.
             color: (kind === 'expense') === (change > 0) ? c.destructive : c.success,
           }}>
-            {Math.abs(change)}% {change > 0 ? 'more' : 'less'} than last month
+            {Math.abs(change)}% {change > 0 ? 'more' : 'less'} than the {span} before
           </Meta>
         )}
       </Enter>
@@ -77,19 +117,26 @@ export default function Report() {
         />
       </Enter>
 
+      {span === 'month' && kind === 'expense' && (
+        <Enter delay={80}>
+          <SectionTitle>Day by day</SectionTitle>
+          <Card>
+            <Heatmap spend={heat} month={month} symbol={symbol} />
+          </Card>
+        </Enter>
+      )}
+
       <View>
         <SectionTitle count={rows.length}>Where it went</SectionTitle>
         <Card style={{ paddingVertical: space.sm }}>
           {rows.length === 0 ? (
             <Empty
               icon="pie-chart-outline"
-              title="Nothing this month"
-              hint="Add a record, or move to another month."
+              title="Nothing here"
+              hint="Add a record, or look at another span of time."
             />
           ) : (
             rows.map((r, i) => {
-              // Each bar is measured against the biggest category, not against
-              // the total: it makes the small ones readable instead of flat.
               const share = total > 0 ? r.total_minor / total : 0;
               return (
                 <Enter key={r.category_id ?? 'none'} delay={Math.min(i, 8) * 30}>
@@ -112,6 +159,8 @@ export default function Report() {
                         {formatMoney(r.total_minor, symbol)}
                       </Num>
                     </View>
+                    {/* Measured against the biggest category, not the total:
+                        against the total everything but the top one is flat. */}
                     <Progress
                       ratio={biggest > 0 ? r.total_minor / biggest : 0}
                       color={kind === 'income' ? c.success : c.primary}

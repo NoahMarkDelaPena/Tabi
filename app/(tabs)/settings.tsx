@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
 import { useRouter } from 'expo-router';
@@ -8,8 +8,9 @@ import { useState } from 'react';
 import { Modal, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  accountBalances, addCategory, getAccount, getMeta, listCategories, listRules,
-  listGoals, listTxns, previewImport, readAll, saveAccount, setMeta, softDelete, undelete,
+  accountBalances, getAccount, getMeta, listCategories, listRules,
+  listGoals, listTxns, previewImport, readAll, saveAccount, saveCategory, setMeta,
+  softDelete, undelete,
   upsertAll, utangTotals, type Kind,
 } from '@/lib/db';
 import { useQuery } from '@/lib/useQuery';
@@ -23,6 +24,15 @@ import {
   ScreenHeader, SectionTitle, Segmented, Title, Toggle, useTabSpace, Value,
 } from '@/lib/ui';
 import { backupFilename, buildBackup, countRows, parseBackup, toCsv } from '@/lib/backup';
+
+/** Enough to say what a category is without being a catalogue. */
+const ICON_CHOICES: (keyof typeof Ionicons.glyphMap)[] = [
+  'fast-food', 'cafe', 'bus', 'car', 'airplane', 'receipt', 'bag-handle',
+  'cart', 'medkit', 'fitness', 'game-controller', 'musical-notes', 'home',
+  'bed', 'school', 'book', 'shirt', 'cut', 'paw', 'gift', 'cash', 'card',
+  'wallet', 'phone-portrait', 'wifi', 'flash', 'water', 'construct',
+  'heart', 'pricetag',
+];
 import { keepBackup, KEEP, listBackups, readBackup } from '@/lib/history';
 
 export default function Settings() {
@@ -35,6 +45,7 @@ export default function Settings() {
   const [account, setAccount] = useState<{ id?: string; name: string; opening: string } | null>(null);
   const [newCategory, setNewCategory] = useState('');
   const [newKind, setNewKind] = useState<Kind>('expense');
+  const [editCat, setEditCat] = useState<{ id: string; name: string; icon: string; kind: Kind } | null>(null);
 
   const symbol = useQuery((db) => getMeta(db, 'currency', '₱'), [tick]) ?? '₱';
   const lastExport = useQuery((db) => getMeta(db, 'last_export', ''), [tick]) ?? '';
@@ -282,13 +293,7 @@ export default function Settings() {
             {accounts.map((a, i) => (
               <View key={a.id}>
                 {i > 0 && <Divider inset={52} />}
-                <Pressable
-                  onPress={() => {
-                    const full = getAccount(db, a.id);
-                    setAccount({ id: a.id, name: a.name, opening: toInput(full?.opening_minor ?? 0) });
-                  }}
-                  style={row}
-                >
+                <Pressable onPress={() => router.push(`/account?id=${a.id}`)} style={row}>
                   <CategoryIcon name={a.type === 'cash' ? 'wallet' : 'card'} />
                   <View style={{ flex: 1, gap: 1 }}>
                     <Value>{a.name}</Value>
@@ -324,30 +329,13 @@ export default function Settings() {
                   on={false}
                   icon={<CategoryIcon name={cat.icon} size={11} tint="transparent"
                     color={cat.kind === 'income' ? c.success : c.mutedFg} />}
-                  onPress={() =>
-                    confirm({
-                      title: `Delete ${cat.name}?`,
-                      message: 'Old records keep their amount.',
-                      actions: [
-                        { label: 'Cancel', cancel: true },
-                        {
-                          label: 'Delete', destructive: true,
-                          onPress: () => {
-                            softDelete(db, 'categories', cat.id);
-                            refresh();
-                            toast('Category deleted', undefined, 'done', {
-                              label: 'Undo',
-                              onPress: () => { undelete(db, 'categories', cat.id); refresh(); },
-                            });
-                          },
-                        },
-                      ],
-                    })
-                  }
+                  onPress={() => setEditCat({
+                    id: cat.id, name: cat.name, icon: cat.icon, kind: cat.kind,
+                  })}
                 />
               ))}
             </View>
-            <Label>Tap a category to delete it.</Label>
+            <Label>Tap a category to rename it, change its icon, or delete it.</Label>
             <Divider />
             <Segmented<Kind>
               value={newKind}
@@ -361,7 +349,7 @@ export default function Settings() {
                 variant="outline"
                 disabled={!newCategory.trim()}
                 onPress={() => {
-                  addCategory(db, newCategory, newKind);
+                  saveCategory(db, { name: newCategory, icon: 'pricetag', kind: newKind });
                   toast(`${newCategory.trim()} added`);
                   setNewCategory('');
                   refresh();
@@ -386,6 +374,79 @@ export default function Settings() {
 
         <Meta style={{ textAlign: 'center', color: c.subtleFg }}>Tabi · offline, on this phone</Meta>
       </ScrollView>
+
+      <Modal visible={!!editCat} transparent animationType="fade" onRequestClose={() => setEditCat(null)}>
+        <Pressable
+          onPress={() => setEditCat(null)}
+          style={{ flex: 1, backgroundColor: c.scrim, justifyContent: 'center', padding: space.lg }}
+        >
+          <Pressable onPress={(e) => e.stopPropagation()}>
+            <Card style={{ gap: space.md }}>
+              <Title style={{ textAlign: 'center' }}>Edit category</Title>
+              <Input
+                placeholder="Name"
+                value={editCat?.name ?? ''}
+                onChangeText={(name) => setEditCat((x) => (x ? { ...x, name } : x))}
+              />
+              <Segmented<Kind>
+                value={editCat?.kind ?? 'expense'}
+                onChange={(kind) => setEditCat((x) => (x ? { ...x, kind } : x))}
+                options={[{ value: 'expense', label: 'Expense' }, { value: 'income', label: 'Income' }]}
+              />
+              <Meta style={{ color: c.subtleFg }}>Icon</Meta>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
+                {ICON_CHOICES.map((name) => {
+                  const on = editCat?.icon === name;
+                  return (
+                    <Pressable
+                      key={name}
+                      onPress={() => setEditCat((x) => (x ? { ...x, icon: name } : x))}
+                      style={{
+                        width: 44, height: 44, borderRadius: radius.md,
+                        alignItems: 'center', justifyContent: 'center',
+                        backgroundColor: on ? c.primary : c.fill,
+                      }}
+                    >
+                      <Ionicons name={name} size={20} color={on ? c.primaryFg : c.fg} />
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <View style={{ flexDirection: 'row', gap: space.sm }}>
+                <Button
+                  title="Delete"
+                  variant="outline"
+                  style={{ flex: 1 }}
+                  onPress={() => {
+                    if (!editCat) return;
+                    const gone = editCat.id;
+                    const name = editCat.name;
+                    softDelete(db, 'categories', gone);
+                    setEditCat(null);
+                    refresh();
+                    toast(`${name} deleted`, 'Old records keep their amount.', 'done', {
+                      label: 'Undo',
+                      onPress: () => { undelete(db, 'categories', gone); refresh(); },
+                    });
+                  }}
+                />
+                <Button
+                  title="Save"
+                  disabled={!editCat?.name.trim()}
+                  style={{ flex: 1 }}
+                  onPress={() => {
+                    if (!editCat?.name.trim()) return;
+                    saveCategory(db, editCat);
+                    setEditCat(null);
+                    refresh();
+                    toast('Category saved');
+                  }}
+                />
+              </View>
+            </Card>
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       <Modal visible={!!account} transparent animationType="fade" onRequestClose={() => setAccount(null)}>
         <Pressable

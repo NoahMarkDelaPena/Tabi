@@ -329,11 +329,14 @@ export type TxnRow = Txn & { category_name: string | null; icon: string | null; 
 
 export function listTxns(
   db: SQLiteDatabase,
-  opts: { month?: string; kind?: Kind; search?: string; limit?: number; categoryId?: string; tagId?: string } = {},
+  opts: { month?: string; kind?: Kind; search?: string; limit?: number; categoryId?: string; tagId?: string;
+    from?: string; to?: string } = {},
 ): TxnRow[] {
   const where = ['t.deleted = 0'];
   const args: (string | number)[] = [];
   if (opts.month) { where.push(`t.date LIKE ?`); args.push(`${opts.month}-%`); }
+  if (opts.from) { where.push(`t.date >= ?`); args.push(opts.from); }
+  if (opts.to) { where.push(`t.date <= ?`); args.push(opts.to); }
   if (opts.kind) { where.push(`t.kind = ?`); args.push(opts.kind); }
   if (opts.categoryId) { where.push(`t.category_id = ?`); args.push(opts.categoryId); }
   if (opts.tagId) {
@@ -399,7 +402,9 @@ export type SpendRow = {
  * Transfers are left out — they moved money, they did not spend it. Records
  * with no category fall into one bucket of their own rather than vanishing.
  */
-export function spendByCategory(db: SQLiteDatabase, month: string, kind: Kind = 'expense'): SpendRow[] {
+export function spendByCategory(
+  db: SQLiteDatabase, span: { from: string; to: string }, kind: Kind = 'expense',
+): SpendRow[] {
   return db.getAllSync<SpendRow>(
     `SELECT t.category_id AS category_id,
             COALESCE(c.name, 'No category') AS name,
@@ -409,10 +414,10 @@ export function spendByCategory(db: SQLiteDatabase, month: string, kind: Kind = 
      FROM txns t
      LEFT JOIN categories c ON c.id = t.category_id
      WHERE t.deleted = 0 AND t.transfer_group IS NULL
-       AND t.kind = ? AND t.date LIKE ?
+       AND t.kind = ? AND t.date >= ? AND t.date <= ?
      GROUP BY t.category_id
      ORDER BY total_minor DESC, name`,
-    [kind, `${month}-%`],
+    [kind, span.from, span.to],
   );
 }
 
@@ -924,3 +929,44 @@ export function previewImport(db: SQLiteDatabase, data: Record<TableName, any[]>
   }
   return { added, updated, unchanged };
 }
+
+/** Every day in a span that cost something. The heatmap reads this. */
+export function dailySpend(db: SQLiteDatabase, from: string, to: string) {
+  return db.getAllSync<{ date: string; total_minor: number }>(
+    `SELECT date, SUM(amount_minor) AS total_minor
+     FROM txns
+     WHERE deleted = 0 AND transfer_group IS NULL AND kind = 'expense'
+       AND date >= ? AND date <= ?
+     GROUP BY date`,
+    [from, to],
+  );
+}
+
+/** Adds a category, or edits one when `id` is given. */
+export function saveCategory(db: SQLiteDatabase, cat: {
+  id?: string; name: string; icon: string; kind: Kind;
+}) {
+  const id = cat.id ?? uuid();
+  db.runSync(
+    `INSERT INTO categories (id, name, icon, kind, updated_at, deleted)
+     VALUES (?, ?, ?, ?, ?, 0)
+     ON CONFLICT(id) DO UPDATE SET
+       name = excluded.name, icon = excluded.icon, kind = excluded.kind,
+       updated_at = excluded.updated_at, deleted = 0`,
+    [id, cat.name.trim(), cat.icon, cat.kind, now()],
+  );
+  return id;
+}
+
+/** What went through one account, newest first. */
+export const accountTxns = (db: SQLiteDatabase, accountId: string, limit = 200) =>
+  db.getAllSync<TxnRow>(
+    `SELECT t.*, c.name AS category_name, c.icon AS icon, a.name AS account_name
+     FROM txns t
+     LEFT JOIN categories c ON c.id = t.category_id
+     LEFT JOIN accounts a ON a.id = t.account_id
+     WHERE t.deleted = 0 AND t.account_id = ?
+     ORDER BY t.date DESC, t.updated_at DESC
+     LIMIT ?`,
+    [accountId, limit],
+  );

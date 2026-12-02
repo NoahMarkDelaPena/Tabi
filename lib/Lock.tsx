@@ -1,7 +1,7 @@
 import * as LocalAuthentication from 'expo-local-authentication';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { useSQLiteContext } from 'expo-sqlite';
-import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { AppState, StyleSheet, View } from 'react-native';
 import { isAway } from './away';
 import { getMeta, setMeta } from './db';
@@ -10,6 +10,11 @@ import { space, useColors } from './theme';
 import { Button, Label, Title } from './ui';
 
 export { withoutLocking } from './away';
+
+/** Whether the lock screen is up. Anything that wants to navigate on launch
+ *  has to wait for this to be false. */
+const LockedContext = createContext(false);
+export const useLocked = () => useContext(LockedContext);
 
 export const lockOn = (db: SQLiteDatabase) => getMeta(db, 'lock', '0') === '1';
 export const setLockOn = (db: SQLiteDatabase, on: boolean) => setMeta(db, 'lock', on ? '1' : '0');
@@ -72,6 +77,7 @@ export function Lock({ children }: { children: ReactNode }) {
   }, [enabled]);
 
   return (
+    <LockedContext.Provider value={enabled && locked}>
     <View style={{ flex: 1 }}>
       {children}
       {enabled && locked && (
@@ -91,5 +97,6 @@ export function Lock({ children }: { children: ReactNode }) {
         </View>
       )}
     </View>
+    </LockedContext.Provider>
   );
 }

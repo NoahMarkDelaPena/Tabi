@@ -8,6 +8,7 @@
     "@react-native-ml-kit/text-recognition": "^2.0.0",
     "expo": "~58.1.0",
     "expo-blur": "~58.0.6",
+    "expo-build-properties": "~58.0.12",
     "expo-constants": "~58.0.16",
     "expo-document-picker": "~58.0.5",
     "expo-file-system": "~58.0.15",

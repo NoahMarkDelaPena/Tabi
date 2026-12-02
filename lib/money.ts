@@ -155,3 +155,22 @@ export function reminderBody(lastExport: string, today = todayIso()): string {
   return `Your last backup is ${age} days old. Your records exist on this phone only.`;
 }
 
+
+/** A span of dates, inclusive at both ends. Everything used to be a month. */
+export type Range = { from: string; to: string; label: string };
+
+/** "-31" is safe as an upper bound: no YYYY-MM-DD sorts above it in its month. */
+export const monthRange = (month: string): Range =>
+  ({ from: `${month}-01`, to: `${month}-31`, label: formatMonth(month) });
+
+export const yearRange = (year: string): Range =>
+  ({ from: `${year}-01-01`, to: `${year}-12-31`, label: year });
+
+export const allRange = (): Range =>
+  ({ from: '0000-01-01', to: '9999-12-31', label: 'All time' });
+
+export const yearOf = (iso: string) => iso.slice(0, 4);
+
+export function shiftYear(year: string, step: number): string {
+  return String(Number(year) + step);
+}

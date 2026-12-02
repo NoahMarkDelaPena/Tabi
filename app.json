@@ -52,7 +52,9 @@
           "cameraPermission": "Tabi reads the total from a receipt, then throws the photo away."
         }
       ],
-      "expo-quick-actions"
+      "expo-quick-actions",
+      "expo-build-properties",
+      "./plugins/withArm64Only"
     ],
     "extra": {
       "router": {

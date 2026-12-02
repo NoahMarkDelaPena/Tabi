@@ -15,7 +15,7 @@ import {
   Button, Card, CategoryIcon, Chip, Divider, Empty, Enter, Input, Label, Meta,
   Num, SectionTitle, Segmented, Value,
 } from '@/lib/ui';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 type Draft = {
   id: string; kind: Kind; amount: string; categoryId: string | null;

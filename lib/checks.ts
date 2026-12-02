@@ -418,7 +418,7 @@ saveTransfer(spend, {
   date: '2026-12-05', note: 'moved, not spent',
 });
 
-const went = spendByCategory(spend, '2026-12');
+const went = spendByCategory(spend, monthRange('2026-12'));
 assert.equal(went.length, 3, 'three expense buckets this month');
 assert.deepEqual(went.map((r) => r.name), ['Bills', 'Food', 'No category'], 'biggest first');
 assert.equal(went[0].total_minor, 150000);
@@ -436,24 +436,25 @@ assert.equal(
 assert.ok(!went.some((r) => r.total_minor === 777000), 'a transfer must not appear');
 
 // Income is the same query, the other way round.
-const earned = spendByCategory(spend, '2026-12', 'income');
+const earned = spendByCategory(spend, monthRange('2026-12'), 'income');
 assert.equal(earned.length, 1);
 assert.equal(earned[0].name, 'Salary');
 assert.equal(earned[0].total_minor, 4000000);
 
 // Other months, and a deleted record.
-assert.equal(spendByCategory(spend, '2026-11')[0].total_minor, 99999, 'November stands alone');
-assert.equal(spendByCategory(spend, '2026-10').length, 0, 'an empty month is empty');
+assert.equal(spendByCategory(spend, monthRange('2026-11'))[0].total_minor, 99999, 'November stands alone');
+assert.equal(spendByCategory(spend, monthRange('2026-10')).length, 0, 'an empty month is empty');
 
 const doomed = listTxns(spend, { month: '2026-12' }).find((t) => t.amount_minor === 150000)!;
 softDelete(spend, 'txns', doomed.id);
-assert.equal(spendByCategory(spend, '2026-12').length, 2, 'a deleted record leaves the breakdown');
-assert.equal(spendByCategory(spend, '2026-12')[0].name, 'Food', 'and the order follows');
+assert.equal(spendByCategory(spend, monthRange('2026-12')).length, 2, 'a deleted record leaves the breakdown');
+assert.equal(spendByCategory(spend, monthRange('2026-12'))[0].name, 'Food', 'and the order follows');
 
 
 // --- projection, rollover, undo, signed amounts -----------------------------
 import {
-  backupAge, changePct, daysInMonth, daysSince, parseSigned, project, reminderBody,
+  backupAge, changePct, daysInMonth, daysSince, monthRange, parseSigned, project,
+  reminderBody, yearRange,
 } from './money.ts';
 import { undelete, undeleteTransfer } from './db.ts';
 
@@ -929,4 +930,77 @@ const before = listTxns(target, {}).length;
 previewImport(target, movedOn.backup.data);
 assert.equal(listTxns(target, {}).length, before, 'a preview changes nothing');
 
-console.log('ok — all checks passed (money, backup, SQL, repeats, transfers, upgrade, calendar, breakdown, projection, rollover, undo, receipts, lock, shortcuts, utang, goals, tags, splits, preview)');
+
+// --- spans, days, categories, accounts --------------------------------------
+import { allRange, shiftYear, yearOf } from './money.ts';
+import { accountTxns, dailySpend, listCategories, saveCategory } from './db.ts';
+
+assert.deepEqual(monthRange('2026-12'), { from: '2026-12-01', to: '2026-12-31', label: 'December 2026' });
+assert.deepEqual(yearRange('2026'), { from: '2026-01-01', to: '2026-12-31', label: '2026' });
+assert.equal(yearOf('2026-12-04'), '2026');
+assert.equal(shiftYear('2026', -1), '2025');
+assert.equal(shiftYear('2026', 1), '2027');
+// "-31" as an upper bound: no real date in a month sorts above it.
+assert.ok('2026-02-28' <= monthRange('2026-02').to, 'a short month still fits');
+assert.ok('2026-12-31' <= monthRange('2026-12').to);
+assert.ok('9999-12-31' <= allRange().to && '0001-01-01' >= allRange().from);
+
+const span = makeDb();
+migrate(span);
+const add = (minor: number, date: string, cat = 'seed-food') =>
+  saveTxn(span, {
+    id: uuid(), account_id: 'seed-cash', category_id: cat,
+    amount_minor: minor, kind: 'expense', date, note: '',
+  });
+add(1000, '2025-12-31');
+add(2000, '2026-01-01');
+add(3000, '2026-06-15', 'seed-bills');
+add(4000, '2026-12-31');
+
+assert.equal(listTxns(span, monthRange('2026-01')).length, 1, 'one month');
+assert.equal(listTxns(span, yearRange('2026')).length, 3, 'a whole year');
+assert.equal(listTxns(span, allRange()).length, 4, 'everything');
+assert.equal(listTxns(span, yearRange('2025')).length, 1, 'the year before');
+
+const yearTotal = spendByCategory(span, yearRange('2026'))
+  .reduce((n, r) => n + r.total_minor, 0);
+assert.equal(yearTotal, 9000, 'the breakdown spans a year');
+assert.equal(spendByCategory(span, yearRange('2026')).length, 2, 'two categories in it');
+assert.equal(spendByCategory(span, monthRange('2026-06'))[0].name, 'Bills');
+
+// The heatmap reads one row per day that cost something.
+add(500, '2026-06-15', 'seed-food');
+const june = dailySpend(span, ...Object.values(monthRange('2026-06')).slice(0, 2) as [string, string]);
+assert.equal(june.length, 1, 'one day, however many records');
+assert.equal(june[0].total_minor, 3500, 'added up');
+assert.equal(dailySpend(span, '2026-07-01', '2026-07-31').length, 0, 'a quiet month');
+
+// --- editing a category -----------------------------------------------------
+const made = saveCategory(span, { name: 'Coffee', icon: 'cafe', kind: 'expense' });
+assert.equal(listCategories(span, 'expense').find((x) => x.id === made)!.icon, 'cafe');
+saveCategory(span, { id: made, name: 'Kape', icon: 'fast-food', kind: 'expense' });
+const fixed = listCategories(span, 'expense').find((x) => x.id === made)!;
+assert.equal(fixed.name, 'Kape', 'a typo can be fixed');
+assert.equal(fixed.icon, 'fast-food', 'and the icon changed');
+assert.equal(listCategories(span, 'expense').filter((x) => x.id === made).length, 1, 'not a second one');
+// Records keep pointing at it, with the new name.
+add(100, '2026-06-20', made);
+assert.equal(listTxns(span, { categoryId: made })[0].category_name, 'Kape');
+// It can change sides.
+saveCategory(span, { id: made, name: 'Kape', icon: 'fast-food', kind: 'income' });
+assert.equal(listCategories(span, 'income').some((x) => x.id === made), true);
+assert.equal(listCategories(span, 'expense').some((x) => x.id === made), false);
+
+// --- what went through an account -------------------------------------------
+saveAccount(span, { name: 'Bank', type: 'bank', opening_minor: 100000 });
+const spanBank = listAccounts(span).find((a) => a.name === 'Bank')!.id;
+assert.equal(accountTxns(span, 'seed-cash').length, 6, 'everything on cash');
+assert.equal(accountTxns(span, spanBank).length, 0, 'nothing on the new one yet');
+saveTransfer(span, {
+  from_id: 'seed-cash', to_id: spanBank, amount_minor: 25000, date: '2026-06-21', note: '',
+});
+assert.equal(accountTxns(span, spanBank).length, 1, 'a transfer shows on both sides');
+assert.equal(accountTxns(span, spanBank)[0].kind, 'income', 'as money arriving');
+assert.equal(accountTxns(span, 'seed-cash', 2).length, 2, 'the limit holds');
+
+console.log('ok — all checks passed (money, backup, SQL, repeats, transfers, upgrade, calendar, breakdown, projection, rollover, undo, receipts, lock, shortcuts, utang, goals, tags, splits, preview, spans, heatmap)');

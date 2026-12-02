@@ -78,6 +78,7 @@ export default function RootLayout() {
             <Stack.Screen name="report" options={{ title: 'Where it went' }} />
             <Stack.Screen name="utang" options={{ title: 'Utang' }} />
             <Stack.Screen name="goals" options={{ title: 'Goals' }} />
+            <Stack.Screen name="account" options={{ title: 'Account' }} />
           </Stack>
           </Lock>
           {/* Both draw the same on iOS and Android, unlike Alert and a system toast. */}
