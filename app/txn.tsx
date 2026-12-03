@@ -3,7 +3,8 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View,
+  Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text,
+  TextInput, View,
 
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -32,6 +33,13 @@ export default function TxnScreen() {
   const { id, copy } = useLocalSearchParams<{ id?: string; copy?: string }>();
   const insets = useSafeAreaInsets();
   const scroller = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  // Note and Tags sit at the foot of the form, so they need lifting into view
+  // even once the window has resized around the keyboard.
+  const atFoot = useRef(false);
+  const liftFoot = () => {
+    atFoot.current = true;
+    setTimeout(() => scroller.current?.scrollToEnd({ animated: true }), 220);
+  };
 
   const [mode, setMode] = useState<Mode>('expense');
   const [amount, setAmount] = useState('');
@@ -63,6 +71,13 @@ export default function TxnScreen() {
   ) ?? [];
 
   // Fill the form one time, when an existing record arrives.
+  useEffect(() => {
+    const shown = Keyboard.addListener('keyboardDidShow', () => {
+      if (atFoot.current) scroller.current?.scrollToEnd({ animated: true });
+    });
+    return () => shown.remove();
+  }, []);
+
   useEffect(() => {
     if (!existing) return;
     setAmount(toInput(existing.amount_minor));
@@ -294,7 +309,7 @@ export default function TxnScreen() {
 
       <ScrollView
         ref={scroller}
-        contentContainerStyle={{ paddingHorizontal: space.lg, gap: space.lg, paddingBottom: space.xxl }}
+        contentContainerStyle={{ paddingHorizontal: space.lg, gap: space.lg, paddingBottom: space.xxl * 2 }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
         automaticallyAdjustKeyboardInsets
@@ -491,7 +506,8 @@ export default function TxnScreen() {
             placeholder="What was it for?"
             returnKeyType="done"
             // The note is the last field. Bring it up with the keyboard.
-            onFocus={() => setTimeout(() => scroller.current?.scrollToEnd({ animated: true }), 120)}
+            onFocus={liftFoot}
+            onBlur={() => { atFoot.current = false; }}
           />
         </View>
 
@@ -519,6 +535,8 @@ export default function TxnScreen() {
               value={newTag}
               onChangeText={setNewTag}
               placeholder="New tag"
+              onFocus={liftFoot}
+              onBlur={() => { atFoot.current = false; }}
               autoCapitalize="words"
               style={{ flex: 1 }}
             />
