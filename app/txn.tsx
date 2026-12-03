@@ -3,7 +3,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView, Modal, Pressable, ScrollView, Text, TextInput, View,
+  KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View,
 
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -249,13 +249,15 @@ export default function TxnScreen() {
   return (
     <KeyboardAvoidingView
       style={{ flex: 1, backgroundColor: c.background }}
-      behavior="padding"
+      // Full screen now, so Android resizes the window itself and padding on
+      // top of that would move the form twice.
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       {/* The bar and the amount stay put. Only the fields below them scroll,
           so the keyboard never hides what you are typing. */}
       <View style={{
         flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-        paddingHorizontal: space.lg, paddingTop: space.lg,
+        paddingHorizontal: space.lg, paddingTop: insets.top + space.md,
       }}>
         <Pressable onPress={() => router.back()} hitSlop={12}>
           <Text style={[type.strong, { color: c.mutedFg }]}>Cancel</Text>
@@ -573,7 +575,7 @@ export default function TxnScreen() {
       {/* Pinned, so Save is reachable with the keyboard up. */}
       <View style={{
         paddingHorizontal: space.lg, paddingTop: space.md,
-        paddingBottom: Math.max(insets.bottom, space.xl) + space.sm,
+        paddingBottom: insets.bottom + space.md,
         backgroundColor: c.background,
       }}>
         <Button

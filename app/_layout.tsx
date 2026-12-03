@@ -67,11 +67,13 @@ export default function RootLayout() {
             <Stack.Screen
               name="txn"
               options={{
-                presentation: 'formSheet',
+                // A plain modal, not a formSheet. The sheet is its own native
+                // container, so safe-area insets came back as zero inside it
+                // and the save button sat on the gesture bar, and Android's
+                // adjustResize never reached the form so the keyboard covered
+                // it. It was 94% of the screen anyway.
+                presentation: 'modal',
                 headerShown: false,
-                sheetGrabberVisible: true,
-                sheetCornerRadius: 28,
-                sheetAllowedDetents: [0.94],
               }}
             />
             <Stack.Screen name="rule" options={{ title: 'Repeating' }} />

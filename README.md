@@ -181,8 +181,12 @@ and opacity still run on the native thread. Everything moves on one curve,
 - The tab bar is a floating capsule on `expo-blur` (`lib/TabBar.tsx`), with a
   filled pill that springs across to the tab you picked. Nothing else blurs.
 
-The add screen is a native bottom sheet (`presentation: "formSheet"`).
-On Android below API 30 it falls back to a full modal.
+The add screen is a plain full-screen modal. It was a native formSheet, which
+cost two bugs: a sheet is its own native container, so safe-area insets came
+back as zero inside it and the save button sat on the gesture bar, and
+Android resizes the window for the keyboard but that never reached a form
+inside the sheet, so the keyboard covered what you were typing. The sheet was
+94% of the screen anyway.
 
 ## Repeating records
 
