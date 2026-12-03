@@ -13,7 +13,7 @@ import { NumberFlow } from '@/lib/NumberFlow';
 import { lift, radius, space, type, useColors } from '@/lib/theme';
 import {
   Card, Divider, Empty, Enter, Foot, Label, Meta, MonthNav, Num, Progress,
-  ScreenHeader, SectionTitle, SwipePages, TxnItem, useTabSpace, Value,
+  ScreenHeader, SectionTitle, SwipePages, TxnItem, useFabBottom, useTabSpace, Value,
 } from '@/lib/ui';
 
 export default function Home() {
@@ -21,6 +21,7 @@ export default function Home() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const tabSpace = useTabSpace();
+  const fabBottom = useFabBottom();
 
   const [month, setMonth] = useState(monthOf(todayIso()));
 
@@ -242,7 +243,7 @@ export default function Home() {
       <Pressable
         onPress={() => router.push('/txn')}
         style={({ pressed }) => [{
-          position: 'absolute', right: space.lg, bottom: tabSpace - 28,
+          position: 'absolute', right: space.lg, bottom: fabBottom,
           width: 60, height: 60, borderRadius: radius.pill,
           alignItems: 'center', justifyContent: 'center',
           backgroundColor: c.primary,

@@ -597,3 +597,15 @@ export function SwipePages({ onPrev, onNext, enabled = true, children, style }: 
     </Animated.View>
   );
 }
+
+/**
+ * Where a floating button sits: clear above the tab bar capsule.
+ *
+ * It used to be worked out from useTabSpace, which is the room a *scrolling*
+ * screen keeps free — a different measurement. That left the button four
+ * pixels below the top of the bar at every inset, so it always sat on it.
+ */
+export function useFabBottom(): number {
+  const insets = useSafeAreaInsets();
+  return Math.max(insets.bottom, space.sm) + space.md + BAR_HEIGHT + space.md;
+}
