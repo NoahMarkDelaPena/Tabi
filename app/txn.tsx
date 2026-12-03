@@ -573,7 +573,7 @@ export default function TxnScreen() {
       {/* Pinned, so Save is reachable with the keyboard up. */}
       <View style={{
         paddingHorizontal: space.lg, paddingTop: space.md,
-        paddingBottom: Math.max(insets.bottom, space.sm) + space.md,
+        paddingBottom: Math.max(insets.bottom, space.xl) + space.sm,
         backgroundColor: c.background,
       }}>
         <Button

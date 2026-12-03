@@ -12,11 +12,12 @@ import { NumberFlow } from '@/lib/NumberFlow';
 import { space, useColors } from '@/lib/theme';
 import {
   Card, CategoryIcon, Divider, Empty, Enter, Label, Meta, MonthNav, Num,
-  Progress, SectionTitle, Segmented, Value,
+  Progress, SectionTitle, Segmented, SwipePages, Value,
 } from '@/lib/ui';
 
 type Span = 'month' | 'year' | 'all';
 
+// Swiping turns whichever span the picker is on. All time has nowhere to go.
 export default function Report() {
   const c = useColors();
   const router = useRouter();
@@ -24,6 +25,7 @@ export default function Report() {
   const [month, setMonth] = useState(monthOf(todayIso()));
   const [year, setYear] = useState(yearOf(todayIso()));
   const [kind, setKind] = useState<Kind>('expense');
+
 
   // One span, whatever the picker says. Everything below reads this.
   const range = span === 'month' ? monthRange(month)
@@ -49,6 +51,12 @@ export default function Report() {
   const heat = new Map(days.map((d) => [d.date, d.total_minor]));
 
   return (
+    <SwipePages
+      enabled={span !== 'all'}
+      onPrev={() => (span === 'month' ? setMonth((m) => shiftMonth(m, -1)) : setYear((y) => shiftYear(y, -1)))}
+      onNext={() => (span === 'month' ? setMonth((m) => shiftMonth(m, 1)) : setYear((y) => shiftYear(y, 1)))}
+      style={{ backgroundColor: c.background }}
+    >
     <ScrollView
       style={{ backgroundColor: c.background }}
       contentContainerStyle={{ padding: space.lg, gap: space.xl, paddingBottom: space.xxl }}
@@ -178,5 +186,6 @@ export default function Report() {
         )}
       </View>
     </ScrollView>
+    </SwipePages>
   );
 }

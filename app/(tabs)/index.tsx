@@ -3,7 +3,9 @@ import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { daySpend, getMeta, listBudgets, listTxns, monthTotals } from '@/lib/db';
+import {
+  accountBalances, daySpend, getMeta, listBudgets, listTxns, monthTotals, totalSetAside,
+} from '@/lib/db';
 import { useQuery } from '@/lib/useQuery';
 import { Wordmark } from '@/lib/Logo';
 import { allowance, formatMoney, formatMonth, monthOf, shiftMonth, todayIso } from '@/lib/money';
@@ -11,7 +13,7 @@ import { NumberFlow } from '@/lib/NumberFlow';
 import { lift, radius, space, type, useColors } from '@/lib/theme';
 import {
   Card, Divider, Empty, Enter, Foot, Label, Meta, MonthNav, Num, Progress,
-  ScreenHeader, SectionTitle, TxnItem, useTabSpace, Value,
+  ScreenHeader, SectionTitle, SwipePages, TxnItem, useTabSpace, Value,
 } from '@/lib/ui';
 
 export default function Home() {
@@ -19,6 +21,7 @@ export default function Home() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const tabSpace = useTabSpace();
+
   const [month, setMonth] = useState(monthOf(todayIso()));
 
   const symbol = useQuery((db) => getMeta(db, 'currency', '₱')) ?? '₱';
@@ -38,9 +41,18 @@ export default function Home() {
   const thisMonth = month === monthOf(today);
   const budget = thisMonth && income > 0 ? allowance(month, today, income, expense) : null;
   const spentToday = useQuery((db) => daySpend(db, today), [today, month]) ?? 0;
+  const cash = useQuery(
+    (db) => accountBalances(db).reduce((n, a) => n + a.balance_minor, 0),
+    [month],
+  ) ?? 0;
+  const setAside = useQuery((db) => totalSetAside(db), [month]) ?? 0;
 
   return (
     <View style={{ flex: 1, backgroundColor: c.background }}>
+      <SwipePages
+        onPrev={() => setMonth((m) => shiftMonth(m, -1))}
+        onNext={() => setMonth((m) => shiftMonth(m, 1))}
+      >
       <ScrollView
         contentContainerStyle={{
           paddingHorizontal: space.lg, paddingTop: insets.top + space.md,
@@ -101,6 +113,32 @@ export default function Home() {
                 </Num>
               </View>
             </View>
+
+            {/* "Left" is this month's income less its spending. Cash is what
+                you actually hold, and goals lay claim to part of it. */}
+            <Foot>
+              <View style={{ gap: 2 }}>
+                <Meta style={{ color: c.subtleFg }}>Cash on hand</Meta>
+                <Value>{formatMoney(cash, symbol)}</Value>
+              </View>
+              <Pressable
+                onPress={() => router.push('/goals')}
+                hitSlop={10}
+                style={({ pressed }) => ({ alignItems: 'flex-end', gap: 2, opacity: pressed ? 0.55 : 1 })}
+              >
+                <Meta style={{ color: c.subtleFg }}>
+                  {setAside > 0 ? 'Free · set aside' : 'Goals'}
+                </Meta>
+                {setAside > 0 ? (
+                  <Value>
+                    {formatMoney(cash - setAside, symbol)}
+                    <Meta style={{ color: c.subtleFg }}>{` · ${formatMoney(setAside, symbol)}`}</Meta>
+                  </Value>
+                ) : (
+                  <Meta style={{ color: c.fg }}>Set some aside ›</Meta>
+                )}
+              </Pressable>
+            </Foot>
           </Card>
         </Enter>
 
@@ -199,6 +237,7 @@ export default function Home() {
         </Enter>
 
       </ScrollView>
+      </SwipePages>
 
       <Pressable
         onPress={() => router.push('/txn')}

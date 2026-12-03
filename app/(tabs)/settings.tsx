@@ -8,7 +8,7 @@ import { useState } from 'react';
 import { Modal, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  accountBalances, getAccount, getMeta, listCategories, listRules,
+  accountsWithGoals, getAccount, getMeta, listCategories, listRules,
   listGoals, listTxns, previewImport, readAll, saveAccount, saveCategory, setMeta,
   softDelete, undelete,
   upsertAll, utangTotals, type Kind,
@@ -49,7 +49,7 @@ export default function Settings() {
 
   const symbol = useQuery((db) => getMeta(db, 'currency', '₱'), [tick]) ?? '₱';
   const lastExport = useQuery((db) => getMeta(db, 'last_export', ''), [tick]) ?? '';
-  const accounts = useQuery((db) => accountBalances(db), [tick]) ?? [];
+  const accounts = useQuery((db) => accountsWithGoals(db), [tick]) ?? [];
   const categories = useQuery((db) => listCategories(db), [tick]) ?? [];
   const rules = useQuery((db) => listRules(db), [tick]) ?? [];
   const rollover = useQuery((db) => getMeta(db, 'rollover', '0') === '1', [tick]) ?? false;
@@ -297,7 +297,12 @@ export default function Settings() {
                   <CategoryIcon name={a.type === 'cash' ? 'wallet' : 'card'} />
                   <View style={{ flex: 1, gap: 1 }}>
                     <Value>{a.name}</Value>
-                    <Meta style={{ color: c.subtleFg }}>{formatMoney(a.balance_minor, symbol)}</Meta>
+                    <Meta style={{ color: c.subtleFg }}>
+                      {formatMoney(a.balance_minor, symbol)}
+                      {a.set_aside_minor > 0
+                        ? ` · ${formatMoney(a.free_minor, symbol)} free, ${formatMoney(a.set_aside_minor, symbol)} set aside`
+                        : ''}
+                    </Meta>
                   </View>
                   <Ionicons name="chevron-forward" size={18} color={c.subtleFg} />
                 </Pressable>

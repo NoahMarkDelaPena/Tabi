@@ -1068,4 +1068,34 @@ if (!withGoals.ok) throw new Error(withGoals.error);
 upsertAll(phone7, withGoals.backup.data);
 assert.equal(accountSplit(phone7, asideBank).set_aside_minor, 2000000, 'which account too');
 
+
+// --- seeing what the goals claim --------------------------------------------
+import { accountsWithGoals, totalSetAside } from './db.ts';
+
+// What the report was: 45k on hand, a 5k goal put in, and nothing showing.
+const seen = makeDb();
+migrate(seen);
+saveAccount(seen, { id: 'seed-cash', name: 'Cash', type: 'cash', opening_minor: 4500000 });
+const savings = saveGoal(seen, {
+  name: 'Savings', target_minor: 500000, account_id: 'seed-cash',
+});
+addToGoal(seen, savings, 500000);
+
+assert.equal(totalSetAside(seen), 500000, 'the claim exists');
+const [cashRow] = accountsWithGoals(seen);
+assert.equal(cashRow.balance_minor, 4500000, 'the balance does not move');
+assert.equal(cashRow.set_aside_minor, 500000, 'and the list can see the claim');
+assert.equal(cashRow.free_minor, 4000000, 'so free is the difference');
+
+// A goal with no account still counts in the total, just not against an account.
+const vague = saveGoal(seen, { name: 'Someday', target_minor: 100000 });
+addToGoal(seen, vague, 100000);
+assert.equal(totalSetAside(seen), 600000, 'every goal counts in the total');
+assert.equal(accountsWithGoals(seen)[0].set_aside_minor, 500000, 'only the linked one here');
+
+// Deleting a goal releases its claim.
+softDelete(seen, 'goals', savings);
+assert.equal(totalSetAside(seen), 100000);
+assert.equal(accountsWithGoals(seen)[0].free_minor, 4500000, 'all of it free again');
+
 console.log('ok — all checks passed (money, backup, SQL, repeats, transfers, upgrade, calendar, breakdown, allowance, rollover, undo, receipts, lock, shortcuts, utang, goals, tags, splits, preview, spans, heatmap, set aside)');

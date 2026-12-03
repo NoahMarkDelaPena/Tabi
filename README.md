@@ -323,6 +323,18 @@ that already sums records keeps working and nothing is counted twice. Drop a
 part while editing and it leaves the group for good, so undoing a later delete
 cannot bring it back.
 
+## Turning the page
+
+Home, Records, Budgets and the breakdown all move a month — or a year — by
+swiping sideways as well as by the arrows. The page follows your thumb, tips
+away from you as it leaves, and the next one swings in from the other side.
+
+The tilt is six degrees. A few reads as paper; more reads as a gimmick and
+makes the text hard to follow. `SwipePages` in `lib/ui.tsx` does it with
+`Animated` and `PanResponder`, both built in, entirely on the native driver.
+The gesture has to be clearly sideways — 24px across and two and a half times
+more horizontal than vertical — or scrolling would turn the page under you.
+
 ## Looking at more than one month
 
 The breakdown takes a **month, a year or all time**. In a month it also draws

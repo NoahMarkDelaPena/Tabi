@@ -3,7 +3,7 @@ import { BlurView } from 'expo-blur';
 import { ReactNode, useEffect, useRef } from 'react';
 import {
   Animated, PanResponder, Pressable, StyleProp, StyleSheet, Switch, Text,
-  TextInput, TextInputProps, TextStyle, View, ViewStyle,
+  TextInput, TextInputProps, TextStyle, useWindowDimensions, View, ViewStyle,
 } from 'react-native';
 import { pressed, tapped } from './haptics';
 import { BAR_HEIGHT, ease, lift, radius, space, type, useColors, useIsDark } from './theme';
@@ -490,5 +490,110 @@ export function Toggle({ title, hint, value, onChange, disabled }: {
         thumbColor="#FFFFFF"
       />
     </Pressable>
+  );
+}
+
+
+// ------------------------------------------------------------------- pages
+
+/**
+ * Swipe sideways to turn to the month or year beside this one.
+ *
+ * The page follows your thumb, tips away from you as it goes, and the next
+ * one swings in from the other side — a page turning rather than a cut. The
+ * tilt is small on purpose: a few degrees reads as paper, more reads as a
+ * gimmick and makes the text hard to follow.
+ *
+ * ponytail: Animated and PanResponder, both built in, and every value here
+ * runs on the native driver.
+ */
+export function SwipePages({ onPrev, onNext, enabled = true, children, style }: {
+  onPrev: () => void;
+  onNext: () => void;
+  enabled?: boolean;
+  children: ReactNode;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const { width } = useWindowDimensions();
+  const x = useRef(new Animated.Value(0)).current;
+  const busy = useRef(false);
+
+  // PanResponder is built once, so the handlers go through a ref or it would
+  // keep calling the first render's versions forever.
+  const latest = useRef({ onPrev, onNext, enabled, width });
+  latest.current = { onPrev, onNext, enabled, width };
+
+  const turn = (direction: -1 | 1) => {
+    const { width: w } = latest.current;
+    busy.current = true;
+    Animated.timing(x, {
+      toValue: direction * -w,
+      duration: 190,
+      easing: ease,
+      useNativeDriver: true,
+    }).start(() => {
+      // Swap the content while it is off screen, then bring it back in from
+      // the far side so the motion reads as one continuous turn.
+      if (direction > 0) latest.current.onNext();
+      else latest.current.onPrev();
+      x.setValue(direction * w);
+      Animated.spring(x, {
+        toValue: 0,
+        useNativeDriver: true,
+        speed: 14,
+        bounciness: 2,
+      }).start(() => { busy.current = false; });
+    });
+  };
+
+  const settle = () => {
+    Animated.spring(x, { toValue: 0, useNativeDriver: true, speed: 18, bounciness: 6 }).start();
+  };
+
+  const pan = useRef(
+    PanResponder.create({
+      // Clearly sideways, or scrolling the page would turn it under your thumb.
+      onMoveShouldSetPanResponder: (_, g) =>
+        latest.current.enabled && !busy.current
+        && Math.abs(g.dx) > 24 && Math.abs(g.dx) > Math.abs(g.dy) * 2.5,
+      onPanResponderMove: (_, g) => {
+        // Resistance, so a long drag never outruns the page.
+        const w = latest.current.width;
+        x.setValue(Math.sign(g.dx) * Math.min(Math.abs(g.dx) * 0.9, w * 0.6));
+      },
+      onPanResponderRelease: (_, g) => {
+        const w = latest.current.width;
+        const far = Math.abs(g.dx) > w * 0.22;
+        const fast = Math.abs(g.vx) > 0.4;
+        if (!far && !fast) return settle();
+        tapped();
+        // Dragging the page to the right reaches back in time.
+        turn(g.dx > 0 ? -1 : 1);
+      },
+      onPanResponderTerminate: settle,
+    }),
+  ).current;
+
+  const rotateY = x.interpolate({
+    inputRange: [-width, 0, width],
+    outputRange: ['6deg', '0deg', '-6deg'],
+    extrapolate: 'clamp',
+  });
+  const opacity = x.interpolate({
+    inputRange: [-width, -width * 0.35, 0, width * 0.35, width],
+    outputRange: [0.25, 0.9, 1, 0.9, 0.25],
+    extrapolate: 'clamp',
+  });
+
+  return (
+    <Animated.View
+      {...(enabled ? pan.panHandlers : {})}
+      style={[
+        { flex: 1, opacity, transform: [{ perspective: 900 }, { translateX: x }, { rotateY }] },
+        style,
+      ]}
+    >
+      {children}
+    </Animated.View>
   );
 }

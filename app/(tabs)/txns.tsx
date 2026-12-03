@@ -13,7 +13,7 @@ import { formatMoney, formatMonth, monthOf, shiftMonth, todayIso } from '@/lib/m
 import { space, useColors } from '@/lib/theme';
 import {
   Card, Chip, Divider, Empty, Enter, Input, Meta, MonthNav, Num, ScreenHeader,
-  Segmented, SwipeRow, TxnItem, useTabSpace,
+  Segmented, SwipePages, SwipeRow, TxnItem, useTabSpace,
 } from '@/lib/ui';
 
 type Filter = 'all' | Kind;
@@ -24,6 +24,7 @@ export default function Records() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const tabSpace = useTabSpace();
+
   const { category } = useLocalSearchParams<{ category?: string }>();
 
   const [month, setMonth] = useState(monthOf(todayIso()));
@@ -72,6 +73,11 @@ export default function Records() {
 
   return (
     <View style={{ flex: 1, backgroundColor: c.background }}>
+      <SwipePages
+        enabled={!allMonths}
+        onPrev={() => setMonth((m) => shiftMonth(m, -1))}
+        onNext={() => setMonth((m) => shiftMonth(m, 1))}
+      >
       {/* The header stays outside the list, so the keyboard does not close on each letter. */}
       <View style={{
         paddingHorizontal: space.lg, paddingTop: insets.top + space.md,
@@ -176,6 +182,7 @@ export default function Records() {
           );
         }}
       />
+      </SwipePages>
     </View>
   );
 }

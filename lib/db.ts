@@ -1005,3 +1005,24 @@ export function accountSplit(db: SQLiteDatabase, accountId: string) {
     free_minor: balance - set_aside_minor,
   };
 }
+
+/** Everything claimed by goals, across every account and none. */
+export function totalSetAside(db: SQLiteDatabase) {
+  const row = db.getFirstSync<{ total: number }>(
+    `SELECT COALESCE(SUM(saved_minor), 0) AS total FROM goals WHERE deleted = 0`,
+  );
+  return row?.total ?? 0;
+}
+
+/** Each account with what its goals claim, for the list in More. */
+export function accountsWithGoals(db: SQLiteDatabase) {
+  return accountBalances(db).map((a) => {
+    const row = db.getFirstSync<{ set_aside: number }>(
+      `SELECT COALESCE(SUM(saved_minor), 0) AS set_aside
+       FROM goals WHERE deleted = 0 AND account_id = ?`,
+      [a.id],
+    );
+    const set_aside_minor = row?.set_aside ?? 0;
+    return { ...a, set_aside_minor, free_minor: a.balance_minor - set_aside_minor };
+  });
+}

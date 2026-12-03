@@ -10,7 +10,7 @@ import { NumberFlow } from '@/lib/NumberFlow';
 import { lift, radius, space, type, useColors } from '@/lib/theme';
 import {
   Button, Card, CategoryIcon, Divider, Enter, Foot, Input, Label, Meta, MonthNav,
-  Progress, ScreenHeader, SectionTitle, Title, useTabSpace, Value,
+  Progress, ScreenHeader, SectionTitle, SwipePages, Title, useTabSpace, Value,
 } from '@/lib/ui';
 
 export default function Budgets() {
@@ -18,6 +18,7 @@ export default function Budgets() {
   const db = useSQLiteContext();
   const insets = useSafeAreaInsets();
   const tabSpace = useTabSpace();
+
   const [month, setMonth] = useState(monthOf(todayIso()));
   const [tick, setTick] = useState(0);
   const [editing, setEditing] = useState<BudgetRow | null>(null);
@@ -59,6 +60,10 @@ export default function Budgets() {
 
   return (
     <View style={{ flex: 1, backgroundColor: c.background }}>
+      <SwipePages
+        onPrev={() => setMonth((m) => shiftMonth(m, -1))}
+        onNext={() => setMonth((m) => shiftMonth(m, 1))}
+      >
       <ScrollView
         contentContainerStyle={{
           paddingHorizontal: space.lg, paddingTop: insets.top + space.md,
@@ -157,6 +162,7 @@ export default function Budgets() {
           </Label>
         </View>
       </ScrollView>
+      </SwipePages>
 
       <Modal visible={!!editing} transparent animationType="fade" onRequestClose={() => setEditing(null)}>
         <Pressable
