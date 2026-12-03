@@ -412,9 +412,20 @@ which is how much is safe to spend today.
 
 ## Not done yet
 
-Receipt photos. Rollover only looks one month back. A goal keeps a running total, not a list
-of deposits. The OCR module uses the old React Native
-bridge and is untested on the New Architecture — if scanning ever breaks on a
-future SDK, that is the first place to look. An opening balance cannot be
-negative yet, so a credit card with debt needs a workaround.
+**The keyboard still does not lift Note and Tags well.** They sit at the foot
+of the add form, and two things try to bring them up: a scroll on focus, and a
+scroll on `keyboardDidShow` once the window has finished resizing. It works,
+but not cleanly, and moving between the two fields is the worst of it.
+
+The honest fix is probably to stop hand-rolling it. `react-native-keyboard-controller`
+tracks the keyboard frame natively and would make this exact, where the
+present approach is two timers racing a resize. That is a dependency and a
+rebuild, which is why it has not been done yet rather than because it is hard.
+
+Receipt photos. Rollover only looks one month back, and a goal keeps a running
+total rather than a list of deposits.
+
+The OCR module uses the old React Native bridge and is untested on the New
+Architecture — if scanning ever breaks on a future SDK, that is the first
+place to look.
 The currency symbol does not travel in the backup file.
