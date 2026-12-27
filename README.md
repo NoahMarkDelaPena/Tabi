@@ -64,6 +64,7 @@ If the migration or the import breaks, this fails before the phone sees it.
 | `lib/ui.tsx` | the small set of components |
 | `lib/theme.ts` | the colours, in light and dark |
 | `lib/recurring.ts` | the date logic for repeating records |
+| `lib/insights.ts` | the sentences on Home, from sums over your records |
 | `lib/NumberFlow.tsx` | the amount that rolls digit by digit |
 | `lib/Logo.tsx` | the mark and the wordmark |
 | `brand/` | the identity, and the script that builds every asset |
@@ -423,6 +424,26 @@ wrecks a mean. Three days into December it read **"you will end the month with
 An allowance cannot be absurd. It is arithmetic on what you have, not a
 forecast of what you might do — and it answers the question you actually have,
 which is how much is safe to spend today.
+
+## Insights
+
+On Home, for the month you are in. Three lines, with the rest behind Show all.
+Warnings come first, and a tap opens the screen the number came from.
+
+| Line | When it shows |
+|---|---|
+| Nothing written down | three days without a record you made yourself |
+| Bills against cash | the bills to come are more than your cash less your goals |
+| Budget | over, or 80% used before 80% of the month has gone |
+| Category above usual | already 25% past the average of the last three months, and by enough to matter |
+| Against last month | 10% or more apart, counted to the same day |
+| Goal | it has a date and is not reached: what it needs each month |
+| Repeating bills | what the rules take this month, as a share of income |
+
+These are rules, not a model, and `lib/insights.ts` makes no forecast. Each line
+compares sums over records you wrote. The two that look at earlier months count
+only months you logged from the first week, so a new install stays quiet instead
+of comparing against half a month.
 
 ## Not done yet
 

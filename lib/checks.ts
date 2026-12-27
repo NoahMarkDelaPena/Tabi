@@ -1157,4 +1157,65 @@ assert.equal(kept.free_minor, 500000);
 assert.equal(kept.per_day_minor, 100000, 'the rent is spoken for');
 assert.equal(allowance('2026-12', '2026-12-27', 3000000, 1000000, 2500000).per_day_minor, 0, 'short for the bills');
 
-console.log('ok — all checks passed (money, backup, SQL, repeats, transfers, upgrade, calendar, breakdown, allowance, rollover, undo, receipts, lock, shortcuts, utang, goals, tags, splits, preview, spans, heatmap, set aside, entries, bills)');
+// --- insights ---------------------------------------------------------------
+import { insights } from './insights.ts';
+
+const told = makeDb();
+migrate(told);
+const says = (today = '2026-12-10') => insights(told, today);
+const line = (id: string, today?: string) => says(today).find((n) => n.id === id)?.text;
+const eat = (date: string, minor: number, category_id: string | null = 'seed-food') =>
+  saveTxn(told, { id: uuid(), account_id: 'seed-cash', category_id, amount_minor: minor, kind: 'expense', date, note: '' });
+
+assert.deepEqual(says(), [], 'nothing logged, nothing to say');
+
+// A first month has no usual to compare with.
+eat('2026-12-09', 500000);
+assert.ok(!says().some((n) => n.id.startsWith('drift') || n.id === 'pace'), 'no history, no comparison');
+
+// Records from mid-October: that month is not whole, so it is not a baseline.
+eat('2026-10-20', 90000);
+assert.equal(line('drift:seed-food'), undefined, 'one whole month is not a habit');
+
+// From 1 September: three whole months of 1000, 900 and 1100.
+eat('2026-09-01', 100000);
+eat('2026-11-05', 110000);
+assert.equal(line('drift:seed-food'), 'Food is ₱5,000.00 so far. A whole month is usually ₱1,000.00.');
+assert.equal(line('pace'), 'You spent ₱5,000.00 so far, 355% more than by this day last month.');
+eat('2026-12-25', 700000);
+assert.match(line('pace')!, /₱5,000\.00 so far/, 'a record dated later is not spent yet');
+softDelete(told, 'txns', listTxns(told, { from: '2026-12-25' })[0].id);
+
+// Budgets: quiet, then early, then over. Over replaces the line about usual.
+setBudget(told, 'seed-food', '2026-12', 1000000);
+assert.equal(line('near:seed-food'), undefined, 'half used is fine');
+setBudget(told, 'seed-food', '2026-12', 600000);
+assert.equal(line('near:seed-food'), 'Food has used 83% of its budget, with 22 days to go.');
+setBudget(told, 'seed-food', '2026-12', 400000);
+assert.equal(line('over:seed-food'), 'Food is ₱1,000.00 over its budget.');
+assert.equal(line('drift:seed-food'), undefined, 'one line per category is enough');
+
+// Two days off is a weekend. Three is a gap, and a rule writing rent is not you.
+assert.equal(line('quiet', '2026-12-11'), undefined);
+saveTxn(told, { id: 'rec:x:2026-12-12', account_id: 'seed-cash', category_id: null, amount_minor: 100, kind: 'expense', date: '2026-12-12', note: '' });
+assert.equal(line('quiet', '2026-12-12'), 'Nothing written down since 9 Dec 2026.');
+
+// Bills against what is free, and their share of income.
+saveAccount(told, { id: 'seed-cash', name: 'Cash', type: 'cash', opening_minor: 2000100 });
+saveTxn(told, { id: uuid(), account_id: 'seed-cash', category_id: null, amount_minor: 1000000, kind: 'income', date: '2026-12-01', note: '' });
+saveRule(told, { id: 'rent', account_id: 'seed-cash', category_id: null, amount_minor: 2500000, kind: 'expense', note: 'Rent', every: 'month', day: 30, start_date: '2026-01-01', last_run: '2026-11-30' });
+assert.equal(line('bills'), 'Bills to come are ₱25,000.00. You have ₱22,000.00 free.');
+assert.equal(line('repeating'), 'Repeating bills take ₱25,000.00 this month, 250% of what came in.');
+
+// A goal: per month while there are months, the whole rest when there are not.
+saveGoal(told, { id: 'pc', name: 'Laptop', target_minor: 1000000, due: '2027-03-15' });
+assert.equal(line('goal:pc'), '₱3,334.00 a month gets you Laptop by 15 Mar 2027.', 'rounded up, never short');
+saveGoal(told, { id: 'pc', name: 'Laptop', target_minor: 1000000, due: '2026-12-31' });
+assert.equal(line('goal:pc'), 'Laptop needs ₱10,000.00 more by 31 Dec 2026.');
+saveGoal(told, { id: 'pc', name: 'Laptop', target_minor: 1000000, due: '2026-12-01' });
+assert.equal(line('goal:pc'), 'Laptop passed its date with ₱10,000.00 to go.');
+
+const tones = says().map((n) => n.tone === 'warn');
+assert.equal(tones.lastIndexOf(true) + 1, tones.filter(Boolean).length, 'warnings come first');
+
+console.log('ok — all checks passed (money, backup, SQL, repeats, transfers, upgrade, calendar, breakdown, allowance, rollover, undo, receipts, lock, shortcuts, utang, goals, tags, splits, preview, spans, heatmap, set aside, entries, bills, insights)');

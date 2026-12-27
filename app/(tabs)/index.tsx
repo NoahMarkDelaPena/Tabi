@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   accountBalances, daySpend, getMeta, listBudgets, listRules, listTxns, monthTotals, totalSetAside,
 } from '@/lib/db';
+import { insights } from '@/lib/insights';
 import { useQuery } from '@/lib/useQuery';
 import { Wordmark } from '@/lib/Logo';
 import { allowance, formatDate, formatMoney, formatMonth, monthOf, shiftMonth, todayIso } from '@/lib/money';
@@ -50,6 +51,8 @@ export default function Home() {
     (db) => accountBalances(db).reduce((n, a) => n + a.balance_minor, 0),
     [month],
   ) ?? 0;
+  const notes = useQuery((db) => insights(db, today), [today]) ?? [];
+  const [allNotes, setAllNotes] = useState(false);
   const setAside = useQuery((db) => totalSetAside(db), [month]) ?? 0;
 
   return (
@@ -219,6 +222,44 @@ export default function Home() {
                       </Meta>
                     </View>
                     <Num>{formatMoney(total_minor, symbol)}</Num>
+                  </Pressable>
+                </View>
+              ))}
+            </Card>
+          </Enter>
+        )}
+
+        {thisMonth && notes.length > 0 && (
+          <Enter delay={115}>
+            <SectionTitle
+              count={notes.length}
+              right={notes.length > 3 && (
+                <Pressable onPress={() => setAllNotes((v) => !v)} hitSlop={10}>
+                  <Meta style={{ color: c.fg }}>{allNotes ? 'Show less' : 'Show all'}</Meta>
+                </Pressable>
+              )}
+            >
+              Insights
+            </SectionTitle>
+            <Card style={{ paddingVertical: space.sm }}>
+              {(allNotes ? notes : notes.slice(0, 3)).map((n, i) => (
+                <View key={n.id}>
+                  {i > 0 && <Divider inset={52} />}
+                  <Pressable
+                    // A fresh stamp, so Records opens on this even the second time.
+                    onPress={() => router.push(
+                      (n.href.includes('?') ? `${n.href}&at=${Date.now()}` : n.href) as never,
+                    )}
+                    style={({ pressed }) => ({
+                      flexDirection: 'row', alignItems: 'center', gap: space.md,
+                      paddingVertical: 11, opacity: pressed ? 0.55 : 1,
+                    })}
+                  >
+                    <CategoryIcon
+                      name={n.icon}
+                      color={n.tone === 'warn' ? c.warning : n.tone === 'good' ? c.success : c.fg}
+                    />
+                    <Value style={{ flex: 1 }}>{n.text}</Value>
                   </Pressable>
                 </View>
               ))}
