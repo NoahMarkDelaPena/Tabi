@@ -318,7 +318,8 @@ deposits — nobody has asked to see the history of a goal.
 ## Tags and splits
 
 **Tags** cut across categories — one trip, one project, one person. Add them
-on the record, filter by one from the breakdown or the search.
+on the record, then pick one with the Tag chip in Records, or type its name
+in the search.
 
 **A split** is one receipt across several categories. Tap Split next to
 Category, and each part gets its own category and amount. Under it a split is
@@ -326,6 +327,12 @@ several records sharing a group, the same shape as a transfer, so every total
 that already sums records keeps working and nothing is counted twice. Drop a
 part while editing and it leaves the group for good, so undoing a later delete
 cannot bring it back.
+
+An entry is one row, two halves or several parts, and `deleteEntry` removes
+all of it. An edit that changes the shape — a record into a split, or back —
+writes new rows and then deletes the old entry. Before that, the old row stayed
+and the month counted the money twice. Adding a split again gives the copy its
+own group, so the original stays where it was.
 
 ## Turning the page
 
@@ -396,8 +403,11 @@ spending cloud builds to find out.
 
 ## Safe to spend
 
-Under the total on Home: what is left, divided by the days that are left,
-today included.
+Under the total on Home: what is left, less the repeating bills still to come
+this month, divided by the days that are left, today included.
+
+Repeating income still to come is not added. Money that has not arrived is not
+safe to spend.
 
 This replaced a projection that guessed the rest of the month from the pace so
 far, and it was wrong twice over. It divided by the days that had *passed*

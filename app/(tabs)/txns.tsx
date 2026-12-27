@@ -1,19 +1,21 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { useState } from 'react';
-import { FlatList, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { FlatList, Modal, Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  deleteTransfer, getMeta, listCategories, listTxns, softDelete, undelete,
-  undeleteTransfer, type Kind,
+  deleteEntry, getMeta, listCategories, listTags, listTxns, shapeOf,
+  undeleteEntry, type Kind,
 } from '@/lib/db';
 import { useQuery } from '@/lib/useQuery';
 import { toast } from '@/lib/feedback';
-import { formatMoney, formatMonth, monthOf, shiftMonth, todayIso } from '@/lib/money';
-import { space, useColors } from '@/lib/theme';
+import {
+  allRange, formatMoney, formatMonth, monthOf, monthRange, shiftMonth, todayIso, yearRange,
+} from '@/lib/money';
+import { radius, space, useColors } from '@/lib/theme';
 import {
   Card, Chip, Divider, Empty, Enter, Input, Meta, MonthNav, Num, ScreenHeader,
-  Segmented, SwipePages, SwipeRow, TxnItem, useTabSpace,
+  SectionTitle, Segmented, SwipePages, SwipeRow, TxnItem, useTabSpace,
 } from '@/lib/ui';
 
 type Filter = 'all' | Kind;
@@ -25,14 +27,33 @@ export default function Records() {
   const insets = useSafeAreaInsets();
   const tabSpace = useTabSpace();
 
-  const { category } = useLocalSearchParams<{ category?: string }>();
+  // `period` is a month, a year or 'all'. `at` changes on every visit, so the
+  // same category tapped twice still lands on the period it was tapped in.
+  const { category, period, at } = useLocalSearchParams<{
+    category?: string; period?: string; at?: string;
+  }>();
 
   const [month, setMonth] = useState(monthOf(todayIso()));
   const [filter, setFilter] = useState<Filter>('all');
   const [search, setSearch] = useState('');
-  const [allMonths, setAllMonths] = useState(false);
+  // Null is one month. Otherwise a year, or 'all'.
+  const [wide, setWide] = useState<string | null>(null);
+  const [tagId, setTagId] = useState<string | null>(null);
+  const [pickingTag, setPickingTag] = useState(false);
   const [tick, setTick] = useState(0);
 
+  useEffect(() => {
+    if (!period) return;
+    if (period.length === 7) setMonth(period);
+    setWide(period.length === 7 ? null : period);
+    // Whatever was filtered here before would hide part of what was tapped.
+    setFilter('all');
+    setSearch('');
+    setTagId(null);
+  }, [period, at]);
+
+  const range = wide === null ? monthRange(month) : wide === 'all' ? allRange() : yearRange(wide);
+  const tags = useQuery((db) => listTags(db)) ?? [];
   const symbol = useQuery((db) => getMeta(db, 'currency', '₱')) ?? '₱';
   const categoryName = useQuery(
     (db) => (category ? listCategories(db).find((x) => x.id === category)?.name ?? null : null),
@@ -40,12 +61,14 @@ export default function Records() {
   );
   const rows = useQuery(
     (db) => listTxns(db, {
-      month: allMonths ? undefined : month,
+      from: range.from,
+      to: range.to,
       search,
       kind: filter === 'all' ? undefined : filter,
       categoryId: category,
+      tagId: tagId ?? undefined,
     }),
-    [month, search, filter, allMonths, category, tick],
+    [range.from, range.to, search, filter, category, tagId, tick],
   ) ?? [];
 
   const refresh = () => setTick((t) => t + 1);
@@ -56,25 +79,22 @@ export default function Records() {
     .reduce((n, r) => n + (r.kind === 'income' ? r.amount_minor : -r.amount_minor), 0);
 
   function remove(row: (typeof rows)[number]) {
-    const group = row.transfer_group;
-    if (group) deleteTransfer(db, group);
-    else softDelete(db, 'txns', row.id);
+    const shape = shapeOf(row);
+    deleteEntry(db, row);
     refresh();
     // Nothing is really gone: a delete is a flag, so undo is the flag back.
-    toast(group ? 'Transfer deleted' : 'Record deleted', undefined, 'done', {
+    toast(
+      shape === 'transfer' ? 'Transfer deleted' : shape === 'split' ? 'Split deleted' : 'Record deleted',
+      shape === 'split' ? 'Every part of it.' : undefined, 'done', {
       label: 'Undo',
-      onPress: () => {
-        if (group) undeleteTransfer(db, group);
-        else undelete(db, 'txns', row.id);
-        refresh();
-      },
+      onPress: () => { undeleteEntry(db, row); refresh(); },
     });
   }
 
   return (
     <View style={{ flex: 1, backgroundColor: c.background }}>
       <SwipePages
-        enabled={!allMonths}
+        enabled={wide === null}
         onPrev={() => setMonth((m) => shiftMonth(m, -1))}
         onNext={() => setMonth((m) => shiftMonth(m, 1))}
       >
@@ -92,7 +112,7 @@ export default function Records() {
           }
         />
 
-        {!allMonths && (
+        {wide === null && (
           <MonthNav
             label={formatMonth(month)}
             onPrev={() => setMonth(shiftMonth(month, -1))}
@@ -101,7 +121,7 @@ export default function Records() {
         )}
 
         <Input
-          placeholder="Search a note or a category"
+          placeholder="Search a note, a category or a tag"
           value={search}
           onChangeText={setSearch}
           autoCorrect={false}
@@ -120,10 +140,17 @@ export default function Records() {
 
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, alignItems: 'center' }}>
           <Chip
-            label={allMonths ? 'All months' : 'This month'}
-            on={allMonths}
-            onPress={() => setAllMonths((v) => !v)}
+            label={wide === null ? 'This month' : wide === 'all' ? 'All months' : wide}
+            on={wide !== null}
+            onPress={() => setWide((w) => (w === null ? 'all' : null))}
           />
+          {(tags.length > 0 || tagId) && (
+            <Chip
+              label={tagId ? `${tags.find((t) => t.id === tagId)?.name ?? 'Tag'} ✕` : 'Tag'}
+              on={!!tagId}
+              onPress={() => (tagId ? setTagId(null) : setPickingTag(true))}
+            />
+          )}
           {category && (
             <Chip
               label={`${categoryName ?? 'Category'} ✕`}
@@ -148,7 +175,7 @@ export default function Records() {
           <Empty
             icon="search-outline"
             title="Nothing here"
-            hint={allMonths ? 'Try another search.' : 'Change the month, or search all months.'}
+            hint={wide === 'all' ? 'Try another search.' : 'Change the month, or search all months.'}
           />
         }
         renderItem={({ item, index }) => {
@@ -183,6 +210,36 @@ export default function Records() {
         }}
       />
       </SwipePages>
+
+      <Modal
+        visible={pickingTag}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPickingTag(false)}
+      >
+        <Pressable
+          onPress={() => setPickingTag(false)}
+          style={{ flex: 1, backgroundColor: c.scrim, justifyContent: 'center', padding: space.lg }}
+        >
+          <Pressable onPress={(e) => e.stopPropagation()}>
+            <View style={{
+              backgroundColor: c.card, borderRadius: radius.xl, padding: space.lg, gap: space.md,
+            }}>
+              <SectionTitle>Show one tag</SectionTitle>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
+                {tags.map((t) => (
+                  <Chip
+                    key={t.id}
+                    label={t.name}
+                    on={false}
+                    onPress={() => { setTagId(t.id); setPickingTag(false); }}
+                  />
+                ))}
+              </View>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }

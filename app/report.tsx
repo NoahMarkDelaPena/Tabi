@@ -152,7 +152,10 @@ export default function Report() {
                   <Pressable
                     // A bucket with no category has nothing to filter by.
                     disabled={!r.category_id}
-                    onPress={() => router.push(`/txns?category=${r.category_id}`)}
+                    onPress={() => {
+                      const period = span === 'month' ? month : span === 'year' ? year : 'all';
+                      router.push(`/txns?category=${r.category_id}&period=${period}&at=${Date.now()}`);
+                    }}
                     style={({ pressed }) => ({ paddingVertical: 12, gap: 9, opacity: pressed ? 0.55 : 1 })}
                   >
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>

@@ -9,11 +9,10 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  commonAmounts, deleteSplit, deleteTransfer, getMeta, getSplit, getTransfer,
-  getTxn, guessCategory, lastUsedCategory, listAccounts, listTags, saveSplit,
-  saveTag, setTags, tagsOf, undeleteSplit,
-  listCategories, saveTransfer, saveTxn, softDelete, undelete, undeleteTransfer,
-  uuid, type Kind,
+  commonAmounts, deleteEntry, getMeta, getSplit, getTransfer, getTxn,
+  guessCategory, lastUsedCategory, listAccounts, listCategories, listTags,
+  saveSplit, saveTag, saveTransfer, saveTxn, setTags, shapeOf, tagsOf,
+  undeleteEntry, uuid, type Kind,
 } from '@/lib/db';
 import { useQuery } from '@/lib/useQuery';
 import { DatePicker } from '@/lib/Calendar';
@@ -87,7 +86,7 @@ export default function TxnScreen() {
     if (existing.transfer_group) {
       const both = getTransfer(db, existing.transfer_group);
       setMode('transfer');
-      setGroup(existing.transfer_group);
+      if (id) setGroup(existing.transfer_group);
       setAccountId(both?.from_id ?? existing.account_id);
       setToId(both?.to_id ?? null);
       return;
@@ -97,7 +96,9 @@ export default function TxnScreen() {
     setAccountId(existing.account_id);
     setTagIds(tagsOf(db, existing.id).map((t) => t.id));
     if (existing.split_group) {
-      setSplitGroup(existing.split_group);
+      // A copy gets a group of its own. With the old one, saving it would move
+      // the original instead of adding a second.
+      if (id) setSplitGroup(existing.split_group);
       setParts(getSplit(db, existing.split_group).map((p) => ({
         categoryId: p.category_id, amount: toInput(p.amount_minor),
       })));
@@ -138,12 +139,19 @@ export default function TxnScreen() {
   function save() {
     if (!canSave || !accountId) return;
 
+    // An edit can change the shape: a record into a split, a split back into a
+    // record, either into a transfer. That writes new rows, so the old entry
+    // goes, after the new one is safely down.
+    const shape = transfer ? 'transfer' : parts ? 'split' : 'record';
+    const old = id && existing && shapeOf(existing) !== shape ? existing : null;
+
     if (transfer && toId && minor !== null) {
       saveTransfer(db, {
         group: group ?? undefined,
         from_id: accountId, to_id: toId,
         amount_minor: minor, date, note: note.trim(),
       });
+      if (old) deleteEntry(db, old);
       toast(id ? 'Transfer saved' : 'Money moved');
       router.back();
       return;
@@ -162,13 +170,14 @@ export default function TxnScreen() {
       });
       // Tags go on every part: the receipt was one trip, however it is split.
       for (const part of getSplit(db, group)) setTags(db, part.id, tagIds);
+      if (old) deleteEntry(db, old);
       toast('Split saved', `${parts.length} categories`);
       router.back();
       return;
     }
 
     if (minor === null) return;
-    const savedId = id ?? uuid();
+    const savedId = id && !old ? id : uuid();
     saveTxn(db, {
       id: savedId,
       account_id: accountId,
@@ -179,6 +188,7 @@ export default function TxnScreen() {
       note: note.trim(),
     });
     setTags(db, savedId, tagIds);
+    if (old) deleteEntry(db, old);
     toast(id ? 'Record saved' : kind === 'income' ? 'Income added' : 'Expense added');
     router.back();
   }
@@ -229,31 +239,24 @@ export default function TxnScreen() {
   }
 
   function remove() {
-    if (!id) return;
-    const isTransfer = !!existing?.transfer_group;
+    if (!id || !existing) return;
+    const shape = shapeOf(existing);
     confirm({
-      title: isTransfer ? 'Delete this transfer?' : 'Delete this record?',
-      message: isTransfer ? 'Both halves go. You cannot undo this.' : 'You cannot undo this.',
+      title: `Delete this ${shape}?`,
+      message: shape === 'transfer' ? 'Both halves go.'
+        : shape === 'split' ? 'Every part of it goes.' : undefined,
       actions: [
         { label: 'Cancel', cancel: true },
         {
           label: 'Delete',
           destructive: true,
           onPress: () => {
-            const group = existing?.transfer_group;
-            const split = existing?.split_group;
-            if (group) deleteTransfer(db, group);
-            else if (split) deleteSplit(db, split);
-            else softDelete(db, 'txns', id);
+            deleteEntry(db, existing);
             router.back();
             // The row never left the table, so undo is the flag back.
             toast('Deleted', undefined, 'done', {
               label: 'Undo',
-              onPress: () => {
-                if (group) undeleteTransfer(db, group);
-                else if (split) undeleteSplit(db, split);
-                else undelete(db, 'txns', id);
-              },
+              onPress: () => undeleteEntry(db, existing),
             });
           },
         },

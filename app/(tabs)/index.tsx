@@ -4,11 +4,12 @@ import { useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  accountBalances, daySpend, getMeta, listBudgets, listTxns, monthTotals, totalSetAside,
+  accountBalances, daySpend, getMeta, listBudgets, listRules, listTxns, monthTotals, totalSetAside,
 } from '@/lib/db';
 import { useQuery } from '@/lib/useQuery';
 import { Wordmark } from '@/lib/Logo';
 import { allowance, formatMoney, formatMonth, monthOf, shiftMonth, todayIso } from '@/lib/money';
+import { billsDue } from '@/lib/recurring';
 import { NumberFlow } from '@/lib/NumberFlow';
 import { lift, radius, space, type, useColors } from '@/lib/theme';
 import {
@@ -40,7 +41,10 @@ export default function Home() {
   // not a guess at the rest of the month, so it cannot come out absurd.
   const today = todayIso();
   const thisMonth = month === monthOf(today);
-  const budget = thisMonth && income > 0 ? allowance(month, today, income, expense) : null;
+  // Bills the repeating rules have not written yet. They are spoken for.
+  const bills = useQuery((db) => billsDue(listRules(db), today), [today, month]) ?? [];
+  const due = bills.reduce((n, b) => n + b.total_minor, 0);
+  const budget = thisMonth && income > 0 ? allowance(month, today, income, expense, due) : null;
   const spentToday = useQuery((db) => daySpend(db, today), [today, month]) ?? 0;
   const cash = useQuery(
     (db) => accountBalances(db).reduce((n, a) => n + a.balance_minor, 0),
@@ -147,14 +151,23 @@ export default function Home() {
           <Enter delay={100}>
             <Card>
               <Meta style={{ color: c.subtleFg }}>
-                {budget.left_minor > 0 ? 'Safe to spend' : 'Over your income'}
+                {budget.left_minor < 0 ? 'Over your income'
+                  : budget.free_minor < 0 ? 'Short for your bills' : 'Safe to spend'}
               </Meta>
-              {budget.left_minor > 0 ? (
+              {budget.free_minor >= 0 ? (
                 <Text style={[type.title, { color: c.fg, marginTop: space.xs, lineHeight: 30 }]}>
                   <Text style={{ color: c.success }}>
                     {formatMoney(budget.per_day_minor, symbol)}
                   </Text>
                   {' a day for the rest of the month.'}
+                </Text>
+              ) : budget.left_minor >= 0 ? (
+                <Text style={[type.title, { color: c.fg, marginTop: space.xs, lineHeight: 30 }]}>
+                  {'Bills still to come are '}
+                  <Text style={{ color: c.destructive }}>
+                    {formatMoney(-budget.free_minor, symbol)}
+                  </Text>
+                  {' more than you have left.'}
                 </Text>
               ) : (
                 <Text style={[type.title, { color: c.fg, marginTop: space.xs, lineHeight: 30 }]}>
@@ -166,8 +179,9 @@ export default function Home() {
                 </Text>
               )}
               <Foot>
-                <Meta style={{ color: c.subtleFg }}>
-                  {formatMoney(Math.abs(budget.left_minor), symbol)} left
+                <Meta style={{ color: c.subtleFg, flexShrink: 1 }}>
+                  {formatMoney(Math.abs(budget.left_minor), symbol)} {budget.left_minor < 0 ? 'over' : 'left'}
+                  {due > 0 ? ` · ${formatMoney(due, symbol)} in bills` : ''}
                 </Meta>
                 <Meta style={{ color: c.subtleFg }}>
                   {budget.days_left} {budget.days_left === 1 ? 'day' : 'days'} to go

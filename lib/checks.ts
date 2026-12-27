@@ -1098,4 +1098,63 @@ softDelete(seen, 'goals', savings);
 assert.equal(totalSetAside(seen), 100000);
 assert.equal(accountsWithGoals(seen)[0].free_minor, 4500000, 'all of it free again');
 
-console.log('ok — all checks passed (money, backup, SQL, repeats, transfers, upgrade, calendar, breakdown, allowance, rollover, undo, receipts, lock, shortcuts, utang, goals, tags, splits, preview, spans, heatmap, set aside)');
+// --- one entry, whatever shape it is ----------------------------------------
+import { deleteEntry, shapeOf, undeleteEntry } from './db.ts';
+import { billsDue } from './recurring.ts';
+
+const shapes = makeDb();
+migrate(shapes);
+const base = { account_id: 'seed-cash', kind: 'expense' as const, date: '2026-12-01', note: 'groceries' };
+const halves = [
+  { category_id: 'seed-food', amount_minor: 60000 },
+  { category_id: null, amount_minor: 40000 },
+];
+const spentThen = () => monthTotals(shapes, '2026-12').expense;
+
+// A record edited into a split used to stay behind and count twice.
+saveTxn(shapes, { ...base, id: 'whole', category_id: 'seed-food', amount_minor: 100000 });
+const whole = getTxn(shapes, 'whole')!;
+assert.equal(shapeOf(whole), 'record');
+const grp = saveSplit(shapes, { ...base, parts: halves });
+deleteEntry(shapes, whole);
+assert.equal(spentThen(), 100000, 'a record turned into a split counts once');
+
+// And back again: every part goes, not only the one that was open.
+const part = getSplit(shapes, grp)[0];
+assert.equal(shapeOf(part), 'split');
+saveTxn(shapes, { ...base, id: 'again', category_id: 'seed-food', amount_minor: 100000 });
+deleteEntry(shapes, part);
+assert.equal(spentThen(), 100000, 'a split turned back into a record counts once');
+assert.equal(listTxns(shapes, {}).length, 1);
+
+// Deleting any one part takes the split, and undo brings all of it back.
+const grp2 = saveSplit(shapes, { ...base, parts: halves });
+deleteEntry(shapes, getSplit(shapes, grp2)[1]);
+assert.equal(spentThen(), 100000);
+undeleteEntry(shapes, { id: `${grp2}:1`, transfer_group: null, split_group: grp2 });
+assert.equal(spentThen(), 200000, 'undo returns every part');
+
+// The search reaches a tag, and a tag taken off stops matching.
+setTags(shapes, 'again', [saveTag(shapes, 'Baguio')]);
+assert.equal(listTxns(shapes, { search: 'bagu' }).length, 1, 'search finds a tag');
+setTags(shapes, 'again', []);
+assert.equal(listTxns(shapes, { search: 'bagu' }).length, 0);
+
+// --- bills still to come ----------------------------------------------------
+const rent = { every: 'month' as const, day: 30, start_date: '2026-01-01', last_run: '2026-11-30', kind: 'expense', amount_minor: 2500000 };
+const gym = { every: 'week' as const, day: 1, start_date: '2026-12-01', last_run: '2026-12-21', kind: 'expense', amount_minor: 10000 };
+const pay = { ...rent, kind: 'income' };
+const owed = billsDue([rent, gym, pay], '2026-12-27');
+assert.deepEqual(owed.map((b) => b.dates), [['2026-12-28'], ['2026-12-30']], 'soonest first, income left out');
+assert.equal(billsDue([{ ...rent, last_run: '2026-12-30' }], '2026-12-30').length, 0, 'a bill already written is not due');
+assert.equal(billsDue([{ ...rent, start_date: '2027-01-01', last_run: null }], '2026-12-27').length, 0, 'next year is not this month');
+assert.deepEqual(billsDue([{ ...rent, day: 31, last_run: null }], '2026-02-10')[0].dates, ['2026-02-28'], 'only this month');
+
+// 30k in, 25k rent on the 30th: five days left share 5k, not 30k.
+const kept = allowance('2026-12', '2026-12-27', 3000000, 0, 2500000);
+assert.equal(kept.left_minor, 3000000);
+assert.equal(kept.free_minor, 500000);
+assert.equal(kept.per_day_minor, 100000, 'the rent is spoken for');
+assert.equal(allowance('2026-12', '2026-12-27', 3000000, 1000000, 2500000).per_day_minor, 0, 'short for the bills');
+
+console.log('ok — all checks passed (money, backup, SQL, repeats, transfers, upgrade, calendar, breakdown, allowance, rollover, undo, receipts, lock, shortcuts, utang, goals, tags, splits, preview, spans, heatmap, set aside, entries, bills)');

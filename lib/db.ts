@@ -350,9 +350,11 @@ export function listTxns(
     args.push(opts.tagId);
   }
   if (opts.search?.trim()) {
-    where.push(`(t.note LIKE ? OR c.name LIKE ?)`);
+    where.push(`(t.note LIKE ? OR c.name LIKE ? OR EXISTS (
+      SELECT 1 FROM txn_tags x JOIN tags g ON g.id = x.tag_id
+      WHERE x.txn_id = t.id AND x.deleted = 0 AND g.deleted = 0 AND g.name LIKE ?))`);
     const q = `%${opts.search.trim()}%`;
-    args.push(q, q);
+    args.push(q, q, q);
   }
   const limit = opts.limit ? `LIMIT ${opts.limit}` : '';
   return db.getAllSync<TxnRow>(
@@ -921,6 +923,31 @@ export function deleteSplit(db: SQLiteDatabase, group: string) {
 
 export function undeleteSplit(db: SQLiteDatabase, group: string) {
   db.runSync(`UPDATE txns SET deleted = 0, updated_at = ? WHERE split_group = ?`, [now(), group]);
+}
+
+// ------------------------------------------------------------------- entries
+
+type Entry = Pick<Txn, 'id' | 'transfer_group' | 'split_group'>;
+
+/** One thing you logged is one row, two halves or several parts. */
+export const shapeOf = (t: Entry) =>
+  t.transfer_group ? 'transfer' : t.split_group ? 'split' : 'record';
+
+/**
+ * Deletes everything one entry is made of. Also the last step of an edit that
+ * changes the shape: a record that becomes a split is new rows, and the old
+ * row left behind would be counted a second time.
+ */
+export function deleteEntry(db: SQLiteDatabase, t: Entry) {
+  if (t.transfer_group) deleteTransfer(db, t.transfer_group);
+  else if (t.split_group) deleteSplit(db, t.split_group);
+  else softDelete(db, 'txns', t.id);
+}
+
+export function undeleteEntry(db: SQLiteDatabase, t: Entry) {
+  if (t.transfer_group) undeleteTransfer(db, t.transfer_group);
+  else if (t.split_group) undeleteSplit(db, t.split_group);
+  else undelete(db, 'txns', t.id);
 }
 
 /**

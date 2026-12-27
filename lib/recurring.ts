@@ -1,5 +1,5 @@
 // Pure date logic. No expo imports, so `npm test` runs it under plain node.
-import { todayIso } from './money.ts';
+import { daysInMonth, monthOf, todayIso } from './money.ts';
 
 export type Every = 'month' | 'week' | 'day';
 
@@ -64,6 +64,26 @@ export function dueDates(rule: Rule, today: string, cap = 120): string[] {
     cursor.setDate(cursor.getDate() + step);
   }
   return out;
+}
+
+/**
+ * The bills that will still land before this month ends, soonest first, one
+ * entry per rule. Income is left out on purpose: money that has not arrived
+ * is not safe to spend.
+ */
+export function billsDue<R extends Rule & { kind: string; amount_minor: number }>(
+  rules: R[], today: string,
+): { rule: R; dates: string[]; total_minor: number }[] {
+  const month = monthOf(today);
+  const end = `${month}-${pad(daysInMonth(month))}`;
+  return rules
+    .filter((rule) => rule.kind === 'expense')
+    .map((rule) => {
+      const dates = dueDates(rule, end).filter((d) => monthOf(d) === month);
+      return { rule, dates, total_minor: dates.length * rule.amount_minor };
+    })
+    .filter((b) => b.dates.length > 0)
+    .sort((a, b) => a.dates[0].localeCompare(b.dates[0]));
 }
 
 /** "Every month on day 15", for the list. */

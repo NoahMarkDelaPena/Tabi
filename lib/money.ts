@@ -143,9 +143,11 @@ export function shiftYear(year: string, step: number): string {
 export type Allowance = {
   /** Income less everything spent, including bills dated later this month. */
   left_minor: number;
+  /** What is left once the repeating bills still to come are paid. */
+  free_minor: number;
   /** Today counts: it is not over yet. */
   days_left: number;
-  /** What you can spend each remaining day and still break even. */
+  /** What you can spend each remaining day, pay the bills, and break even. */
   per_day_minor: number;
 };
 
@@ -168,15 +170,18 @@ export function allowance(
   today: string,
   income_minor: number,
   expense_minor: number,
+  due_minor = 0,
 ): Allowance {
   const total = daysInMonth(month);
   const elapsed = Math.min(Math.max(Number(today.slice(-2)), 1), total);
   const days_left = total - elapsed + 1;
   const left_minor = income_minor - expense_minor;
+  const free_minor = left_minor - due_minor;
   return {
     left_minor,
+    free_minor,
     days_left,
     // Round down: an allowance that overshoots is not an allowance.
-    per_day_minor: left_minor > 0 ? Math.floor(left_minor / days_left) : 0,
+    per_day_minor: free_minor > 0 ? Math.floor(free_minor / days_left) : 0,
   };
 }
