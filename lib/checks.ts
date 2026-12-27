@@ -1218,4 +1218,57 @@ assert.equal(line('goal:pc'), 'Laptop passed its date with ₱10,000.00 to go.')
 const tones = says().map((n) => n.tone === 'warn');
 assert.equal(tones.lastIndexOf(true) + 1, tones.filter(Boolean).length, 'warnings come first');
 
-console.log('ok — all checks passed (money, backup, SQL, repeats, transfers, upgrade, calendar, breakdown, allowance, rollover, undo, receipts, lock, shortcuts, utang, goals, tags, splits, preview, spans, heatmap, set aside, entries, bills, insights)');
+// --- the note picks the category --------------------------------------------
+import { budgetsToCopy, categoryForNote } from './db.ts';
+import { byDay, dayLabel } from './money.ts';
+
+const noted = makeDb();
+migrate(noted);
+const [catA, catB] = listCategories(noted, 'expense').map((x) => x.id);
+const jot = (note: string, category_id: string | null, date: string, kind: 'expense' | 'income' = 'expense') =>
+  saveTxn(noted, { id: uuid(), account_id: 'seed-cash', category_id, amount_minor: 100, kind, date, note });
+jot('Jollibee lunch', catA, '2026-12-01');
+jot('parent gift', catB, '2026-12-02');
+assert.equal(categoryForNote(noted, 'jollibee', 'expense'), catA, 'any case');
+assert.equal(categoryForNote(noted, 'Jollibee dinner ', 'expense'), catA, 'the first word is enough');
+assert.equal(categoryForNote(noted, 'Jolli', 'expense'), null, 'half a word is not a match');
+assert.equal(categoryForNote(noted, 'rent', 'expense'), null, 'nor is the middle of one');
+assert.equal(categoryForNote(noted, '', 'expense'), null);
+assert.equal(categoryForNote(noted, '%% off', 'expense'), null, 'no wildcards');
+assert.equal(categoryForNote(noted, 'Jollibee', 'income'), null, 'income has its own categories');
+jot('Jollibee party', catB, '2026-12-05');
+assert.equal(categoryForNote(noted, 'Jollibee', 'expense'), catB, 'the latest wins');
+assert.equal(categoryForNote(noted, 'Jollibee lunch', 'expense'), catA, 'but the same note wins over that');
+softDelete(noted, 'categories', catA);
+assert.equal(categoryForNote(noted, 'Jollibee lunch', 'expense'), catB, 'a deleted category is not offered');
+
+// --- records by day ---------------------------------------------------------
+const move = { transfer_group: 'g' };
+const own = { transfer_group: null };
+const cut = byDay([
+  { date: '2026-12-02', kind: 'income', amount_minor: 900, ...own },
+  { date: '2026-12-02', kind: 'expense', amount_minor: 200, ...own },
+  { date: '2026-12-01', kind: 'expense', amount_minor: 500, ...move },
+  { date: '2026-12-01', kind: 'expense', amount_minor: 50, ...own },
+]);
+assert.deepEqual(cut.map((d) => [d.date, d.data.length, d.total_minor]),
+  [['2026-12-02', 2, 700], ['2026-12-01', 2, -50]], 'a transfer is listed, not counted');
+assert.deepEqual(byDay([]), []);
+assert.equal(dayLabel('2026-12-28', '2026-12-28'), 'Today');
+assert.equal(dayLabel('2026-12-31', '2027-01-01'), 'Yesterday');
+assert.equal(dayLabel('2026-12-28', '2027-01-01'), 'Mon 28 Dec 2026');
+
+// --- copying budgets --------------------------------------------------------
+const plan = makeDb();
+migrate(plan);
+const [bOne, bTwo, bThree] = listCategories(plan, 'expense').map((x) => x.id);
+const offered = () => budgetsToCopy(plan, '2026-12').map((b) => b.category_id).sort();
+assert.deepEqual(offered(), []);
+for (const id of [bOne, bTwo, bThree]) setBudget(plan, id, '2026-11', 5000);
+assert.deepEqual(offered(), [bOne, bTwo, bThree].sort());
+setBudget(plan, bOne, '2026-12', 9000);
+assert.deepEqual(offered(), [bTwo, bThree].sort(), 'one already set is left alone');
+setBudget(plan, bTwo, '2026-12', 0);
+assert.deepEqual(offered(), [bThree], 'one cleared by hand is not offered again');
+
+console.log('ok — all checks passed (money, backup, SQL, repeats, transfers, upgrade, calendar, breakdown, allowance, rollover, undo, receipts, lock, shortcuts, utang, goals, tags, splits, preview, spans, heatmap, set aside, entries, bills, insights, notes, days, budget copy)');

@@ -300,6 +300,24 @@ export function guessCategory(db: SQLiteDatabase, merchant: string | null): stri
   return null;
 }
 
+/**
+ * The category you filed this under last time, going by the note. Whole words
+ * only, because it runs while you type: "rent" must not find "parent gift".
+ * The same note wins over one that only starts with the same word.
+ */
+export function categoryForNote(db: SQLiteDatabase, note: string, kind: Kind): string | null {
+  const text = note.trim();
+  const word = text.split(/\s+/)[0];
+  if (word.length < 2) return null;
+  return db.getFirstSync<{ category_id: string }>(
+    `SELECT t.category_id FROM txns t JOIN categories c ON c.id = t.category_id
+     WHERE t.deleted = 0 AND c.deleted = 0 AND t.transfer_group IS NULL AND t.kind = ?
+       AND substr(t.note || ' ', 1, length(?) + 1) = ? || ' ' COLLATE NOCASE
+     ORDER BY (t.note = ? COLLATE NOCASE) DESC, t.date DESC, t.updated_at DESC LIMIT 1`,
+    [kind, word, word, text],
+  )?.category_id ?? null;
+}
+
 /** The category you used last for this kind. The add screen starts there. */
 export const lastUsedCategory = (db: SQLiteDatabase, kind: Kind): string | null =>
   db.getFirstSync<{ category_id: string }>(
@@ -493,6 +511,18 @@ export function setBudget(db: SQLiteDatabase, categoryId: string, month: string,
        amount_minor = excluded.amount_minor, updated_at = excluded.updated_at, deleted = 0`,
     [budgetId(categoryId, month), categoryId, month, minor, now()],
   );
+}
+
+/**
+ * Last month's budgets that this month has no answer for. One you cleared by
+ * hand still has its row, so it is not offered again.
+ */
+export function budgetsToCopy(db: SQLiteDatabase, month: string): BudgetRow[] {
+  const answered = new Set(
+    budgetRows(db, month).filter((b) => b.budget_id).map((b) => b.category_id),
+  );
+  return budgetRows(db, shiftMonth(month, -1))
+    .filter((b) => b.set_minor > 0 && !answered.has(b.category_id));
 }
 
 export function accountBalances(db: SQLiteDatabase) {

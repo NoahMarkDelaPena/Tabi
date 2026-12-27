@@ -105,6 +105,32 @@ export function changePct(now_minor: number, before_minor: number): number | nul
   return Math.round(((now_minor - before_minor) / before_minor) * 100);
 }
 
+/** "Today", "Yesterday", or "Mon 28 Dec 2026". */
+export function dayLabel(iso: string, today = todayIso()): string {
+  const ago = daysSince(iso, today);
+  if (ago === 0) return 'Today';
+  if (ago === 1) return 'Yesterday';
+  const day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(`${iso}T00:00:00`).getDay()];
+  return `${day} ${formatDate(iso)}`;
+}
+
+/**
+ * Records, already in date order, cut into days. The total is what came in
+ * less what went out. A transfer did neither, so it is listed and not counted.
+ */
+export function byDay<T extends {
+  date: string; kind: string; amount_minor: number; transfer_group: string | null;
+}>(rows: T[]): { date: string; total_minor: number; data: T[] }[] {
+  const days: { date: string; total_minor: number; data: T[] }[] = [];
+  for (const r of rows) {
+    let day = days[days.length - 1];
+    if (day?.date !== r.date) days.push(day = { date: r.date, total_minor: 0, data: [] });
+    day.data.push(r);
+    if (!r.transfer_group) day.total_minor += r.kind === 'income' ? r.amount_minor : -r.amount_minor;
+  }
+  return days;
+}
+
 /** How stale a backup gets before Tabi says something. */
 export const REMIND_AFTER_DAYS = 30;
 

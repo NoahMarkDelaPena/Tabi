@@ -2,7 +2,7 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { useState } from 'react';
 import { Modal, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { getMeta, listBudgets, setBudget, type BudgetRow } from '@/lib/db';
+import { budgetsToCopy, getMeta, listBudgets, setBudget, type BudgetRow } from '@/lib/db';
 import { useQuery } from '@/lib/useQuery';
 import { toast } from '@/lib/feedback';
 import { formatMoney, formatMonth, monthOf, parseAmount, shiftMonth, toInput, todayIso } from '@/lib/money';
@@ -28,6 +28,8 @@ export default function Budgets() {
   const rollover = useQuery((db) => getMeta(db, 'rollover', '0') === '1', [tick]) ?? false;
   const rows = useQuery((db) => listBudgets(db, month, rollover), [month, tick, rollover]) ?? [];
 
+  const copyable = useQuery((db) => budgetsToCopy(db, month), [month, tick]) ?? [];
+
   const planned = rows.reduce((n, r) => n + r.amount_minor, 0);
   const spent = rows.reduce((n, r) => n + (r.amount_minor > 0 ? r.spent_minor : 0), 0);
   const set = rows.filter((r) => r.amount_minor > 0);
@@ -48,14 +50,9 @@ export default function Budgets() {
   }
 
   function copyLastMonth() {
-    const prev = listBudgets(db, shiftMonth(month, -1)).filter((b) => b.amount_minor > 0);
-    for (const b of prev) setBudget(db, b.category_id, month, b.amount_minor);
+    for (const b of copyable) setBudget(db, b.category_id, month, b.set_minor);
     setTick((t) => t + 1);
-    toast(
-      prev.length ? `Copied ${prev.length} ${prev.length === 1 ? 'budget' : 'budgets'}` : 'Last month had none',
-      undefined,
-      prev.length ? 'done' : 'warn',
-    );
+    toast(`Copied ${copyable.length} ${copyable.length === 1 ? 'budget' : 'budgets'}`);
   }
 
   return (
@@ -109,9 +106,14 @@ export default function Budgets() {
           </Card>
         </Enter>
 
-        {set.length === 0 && (
+        {copyable.length > 0 && (
           <Enter delay={120}>
-            <Button title="Copy last month" variant="outline" icon="copy-outline" onPress={copyLastMonth} />
+            <Button
+              title={set.length === 0 ? 'Copy last month' : `Copy ${copyable.length} more from last month`}
+              variant="outline"
+              icon="copy-outline"
+              onPress={copyLastMonth}
+            />
           </Enter>
         )}
 

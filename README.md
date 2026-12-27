@@ -163,6 +163,13 @@ own in `lib/feedback.tsx`:
 The amount uses the keyboard of the phone (`decimal-pad`). There is no custom
 keypad any more.
 
+**Android does not resize the window for the keyboard any more.** Expo apps are
+edge to edge, so a form needs `KeyboardAvoidingView` with `behavior="padding"`
+on both platforms. The add screen left it off on Android, and timers then tried
+to scroll fields that were still under the keyboard. Note and Tags now scroll
+when the form's height changes, with no timer. `react-native-keyboard-controller`
+is not used: it needs Reanimated, which does not run in Expo Go.
+
 The date uses a month grid in a bottom sheet (`lib/Calendar.tsx`). The two
 date-picker packages worth having either fight the peer tree or draw a Material
 dialog on Android, which is the look we are moving away from.
@@ -184,10 +191,8 @@ and opacity still run on the native thread. Everything moves on one curve,
 
 The add screen is a plain full-screen modal. It was a native formSheet, which
 cost two bugs: a sheet is its own native container, so safe-area insets came
-back as zero inside it and the save button sat on the gesture bar, and
-Android resizes the window for the keyboard but that never reached a form
-inside the sheet, so the keyboard covered what you were typing. The sheet was
-94% of the screen anyway.
+back as zero inside it and the save button sat on the gesture bar, and the
+keyboard covered what you were typing. The sheet was 94% of the screen anyway.
 
 ## Repeating records
 
@@ -251,6 +256,17 @@ The reminder asks for notification permission only when you reach for the
 switch. Asking at first launch, before anything has been shown, is how an app
 earns a permanent No.
 
+## Records by day
+
+Records are cut into days, each with its own total: what came in less what went
+out. Transfers are listed and not counted.
+
+## Copying budgets
+
+When last month has a budget this month does not, Budgets offers to copy it.
+Budgets you already set stay as they are, and one you cleared this month is not
+offered again.
+
 ## Undo
 
 Every delete offers Undo in the toast for five seconds. A delete has always
@@ -264,6 +280,9 @@ Most of what you log, you have logged before.
 - **Amount shortcuts.** Pick a category and Tabi offers the amounts you use
   for it, most used first. Only amounts used more than once: a one-off is
   noise, and a row of noise is worse than an empty row.
+- **The note picks the category.** Type "Jollibee" and Tabi files it where you
+  filed Jollibee last time, and says so under the note. It matches whole words,
+  only on a new record, and stops as soon as you pick a category yourself.
 - **Add again.** Hold a record on Home or Records to open a new one filled in
   from it, dated today. Transfers are left out — they have two halves.
 - **Spent today** sits under the total on Home, next to your daily average.
@@ -446,16 +465,6 @@ only months you logged from the first week, so a new install stays quiet instead
 of comparing against half a month.
 
 ## Not done yet
-
-**The keyboard still does not lift Note and Tags well.** They sit at the foot
-of the add form, and two things try to bring them up: a scroll on focus, and a
-scroll on `keyboardDidShow` once the window has finished resizing. It works,
-but not cleanly, and moving between the two fields is the worst of it.
-
-The honest fix is probably to stop hand-rolling it. `react-native-keyboard-controller`
-tracks the keyboard frame natively and would make this exact, where the
-present approach is two timers racing a resize. That is a dependency and a
-rebuild, which is why it has not been done yet rather than because it is hard.
 
 Receipt photos. Rollover only looks one month back, and a goal keeps a running
 total rather than a list of deposits.

@@ -3,13 +3,11 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useRef, useState } from 'react';
 import {
-  Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text,
-  TextInput, View,
-
+  KeyboardAvoidingView, Modal, Pressable, ScrollView, Text, TextInput, View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  commonAmounts, deleteEntry, getMeta, getSplit, getTransfer, getTxn,
+  categoryForNote, commonAmounts, deleteEntry, getMeta, getSplit, getTransfer, getTxn,
   guessCategory, lastUsedCategory, listAccounts, listCategories, listTags,
   saveSplit, saveTag, saveTransfer, saveTxn, setTags, shapeOf, tagsOf,
   undeleteEntry, uuid, type Kind,
@@ -32,13 +30,22 @@ export default function TxnScreen() {
   const { id, copy } = useLocalSearchParams<{ id?: string; copy?: string }>();
   const insets = useSafeAreaInsets();
   const scroller = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  // Note and Tags sit at the foot of the form, so they need lifting into view
-  // even once the window has resized around the keyboard.
-  const atFoot = useRef(false);
-  const liftFoot = () => {
-    atFoot.current = true;
-    setTimeout(() => scroller.current?.scrollToEnd({ animated: true }), 220);
+  // Note and Tags sit at the foot of the form, so they are scrolled into view
+  // on focus, and again when the keyboard has taken its share of the height.
+  const typing = useRef<'note' | 'tag' | null>(null);
+  const noteY = useRef(0);
+  const lift = () => {
+    if (typing.current === 'note') {
+      scroller.current?.scrollTo({ y: noteY.current, animated: true });
+    } else if (typing.current === 'tag') {
+      scroller.current?.scrollToEnd({ animated: true });
+    }
   };
+  const lifts = (field: 'note' | 'tag') => ({
+    onFocus: () => { typing.current = field; lift(); },
+    // The next field can take focus before this one lets go.
+    onBlur: () => { if (typing.current === field) typing.current = null; },
+  });
 
   const [mode, setMode] = useState<Mode>('expense');
   const [amount, setAmount] = useState('');
@@ -56,6 +63,9 @@ export default function TxnScreen() {
   const [parts, setParts] = useState<{ categoryId: string | null; amount: string }[] | null>(null);
   const [splitGroup, setSplitGroup] = useState<string | null>(null);
   const [pickingPart, setPickingPart] = useState<number | null>(null);
+  // Once you choose a category, the note stops choosing it for you.
+  const picked = useRef(false);
+  const [guessed, setGuessed] = useState<string | null>(null);
 
   const kind: Kind = mode === 'transfer' ? 'expense' : mode;
   const symbol = useQuery((db) => getMeta(db, 'currency', '₱')) ?? '₱';
@@ -70,13 +80,6 @@ export default function TxnScreen() {
   ) ?? [];
 
   // Fill the form one time, when an existing record arrives.
-  useEffect(() => {
-    const shown = Keyboard.addListener('keyboardDidShow', () => {
-      if (atFoot.current) scroller.current?.scrollToEnd({ animated: true });
-    });
-    return () => shown.remove();
-  }, []);
-
   useEffect(() => {
     if (!existing) return;
     setAmount(toInput(existing.amount_minor));
@@ -135,6 +138,15 @@ export default function TxnScreen() {
   const tone = transfer ? c.mutedFg : mode === 'income' ? c.success : c.fg;
   const categoryName = (cid: string | null) =>
     categories.find((x) => x.id === cid)?.name ?? 'Pick one';
+
+  function writeNote(text: string) {
+    setNote(text);
+    if (source || picked.current || transfer || parts) return;
+    const guess = categoryForNote(db, text, kind);
+    if (!guess) return;
+    setCategoryId(guess);
+    setGuessed(guess);
+  }
 
   function save() {
     if (!canSave || !accountId) return;
@@ -214,7 +226,7 @@ export default function TxnScreen() {
       if (amount_minor) { setAmount(toInput(amount_minor)); filled.push('amount'); }
       if (onReceipt) { setDate(onReceipt); filled.push('date'); }
       const guess = guessCategory(db, merchant);
-      if (guess) { setCategoryId(guess); filled.push('category'); }
+      if (guess) { setCategoryId(guess); picked.current = true; filled.push('category'); }
 
       if (!filled.length) {
         toast('Nothing readable there', 'Fill it in by hand.', 'warn');
@@ -267,9 +279,9 @@ export default function TxnScreen() {
   return (
     <KeyboardAvoidingView
       style={{ flex: 1, backgroundColor: c.background }}
-      // Full screen now, so Android resizes the window itself and padding on
-      // top of that would move the form twice.
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      // Both platforms. Android draws edge to edge now, and an edge-to-edge
+      // window does not resize for the keyboard, so nothing else moves this.
+      behavior="padding"
     >
       {/* The bar and the amount stay put. Only the fields below them scroll,
           so the keyboard never hides what you are typing. */}
@@ -312,6 +324,9 @@ export default function TxnScreen() {
 
       <ScrollView
         ref={scroller}
+        // The height changes when the keyboard comes up, and that is the moment
+        // to scroll. A timer could only guess at it.
+        onLayout={lift}
         contentContainerStyle={{ paddingHorizontal: space.lg, gap: space.lg, paddingBottom: space.xxl * 2 }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
@@ -462,7 +477,7 @@ export default function TxnScreen() {
                     key={cat.id}
                     label={cat.name}
                     on={on}
-                    onPress={() => setCategoryId(cat.id)}
+                    onPress={() => { picked.current = true; setCategoryId(cat.id); }}
                     icon={<CategoryIcon name={cat.icon} size={11} color={on ? c.primaryFg : c.mutedFg} tint="transparent" />}
                   />
                 );
@@ -501,17 +516,21 @@ export default function TxnScreen() {
           </View>
         )}
 
-        <View>
+        <View onLayout={(e) => { noteY.current = e.nativeEvent.layout.y; }}>
           <SectionTitle>Note</SectionTitle>
           <Input
             value={note}
-            onChangeText={setNote}
+            onChangeText={writeNote}
             placeholder="What was it for?"
             returnKeyType="done"
-            // The note is the last field. Bring it up with the keyboard.
-            onFocus={liftFoot}
-            onBlur={() => { atFoot.current = false; }}
+            {...lifts('note')}
           />
+          {/* The chips are off the screen by now, so say what changed. */}
+          {!transfer && !parts && guessed !== null && guessed === categoryId && (
+            <Label style={{ marginTop: space.sm, paddingHorizontal: space.xs }}>
+              Filed under {categoryName(guessed)}, like last time.
+            </Label>
+          )}
         </View>
 
         {/* Tags cut across categories: one trip, one project, one person. */}
@@ -538,8 +557,7 @@ export default function TxnScreen() {
               value={newTag}
               onChangeText={setNewTag}
               placeholder="New tag"
-              onFocus={liftFoot}
-              onBlur={() => { atFoot.current = false; }}
+              {...lifts('tag')}
               autoCapitalize="words"
               style={{ flex: 1 }}
             />

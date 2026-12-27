@@ -1,7 +1,7 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useState } from 'react';
-import { FlatList, Modal, Pressable, View } from 'react-native';
+import { Modal, Pressable, SectionList, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   deleteEntry, getMeta, listCategories, listTags, listTxns, shapeOf,
@@ -10,7 +10,8 @@ import {
 import { useQuery } from '@/lib/useQuery';
 import { toast } from '@/lib/feedback';
 import {
-  allRange, formatMoney, formatMonth, monthOf, monthRange, shiftMonth, todayIso, yearRange,
+  allRange, byDay, dayLabel, formatMoney, formatMonth, monthOf, monthRange,
+  shiftMonth, todayIso, yearRange,
 } from '@/lib/money';
 import { radius, space, useColors } from '@/lib/theme';
 import {
@@ -165,8 +166,22 @@ export default function Records() {
         </View>
       </View>
 
-      <FlatList
-        data={rows}
+      <SectionList
+        sections={byDay(rows)}
+        stickySectionHeadersEnabled={false}
+        renderSectionHeader={({ section }) => (
+          <View style={{
+            flexDirection: 'row', justifyContent: 'space-between',
+            paddingHorizontal: space.xs, paddingTop: space.lg, paddingBottom: space.sm,
+          }}>
+            <Meta style={{ color: c.mutedFg }}>{dayLabel(section.date)}</Meta>
+            {section.total_minor !== 0 && (
+              <Meta style={{ color: section.total_minor > 0 ? c.success : c.mutedFg }}>
+                {section.total_minor > 0 ? '+' : ''}{formatMoney(section.total_minor, symbol)}
+              </Meta>
+            )}
+          </View>
+        )}
         keyExtractor={(t) => t.id}
         contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: tabSpace }}
         keyboardShouldPersistTaps="handled"
@@ -178,9 +193,9 @@ export default function Records() {
             hint={wide === 'all' ? 'Try another search.' : 'Change the month, or search all months.'}
           />
         }
-        renderItem={({ item, index }) => {
+        renderItem={({ item, index, section }) => {
           const first = index === 0;
-          const last = index === rows.length - 1;
+          const last = index === section.data.length - 1;
           return (
             <Enter delay={Math.min(index, 8) * 30}>
               <Card
@@ -199,6 +214,7 @@ export default function Records() {
                     <TxnItem
                       row={item}
                       symbol={symbol}
+                      showDate={false}
                       onPress={() => router.push(`/txn?id=${item.id}`)}
                       onLongPress={item.transfer_group ? undefined : () => router.push(`/txn?copy=${item.id}`)}
                     />

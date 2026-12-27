@@ -349,13 +349,19 @@ export function Empty({ icon, title, hint }: {
 import type { TxnRow } from './db';
 import { formatDate, formatMoney } from './money';
 
-export function TxnItem({ row, symbol, onPress, onLongPress }: {
+export function TxnItem({ row, symbol, onPress, onLongPress, showDate = true }: {
   row: TxnRow; symbol: string; onPress?: () => void; onLongPress?: () => void;
+  /** Off where the list already has a heading for the day. */
+  showDate?: boolean;
 }) {
   const c = useColors();
   const income = row.kind === 'income';
   // A transfer moved money, it did not make or spend it, so it stays grey.
   const transfer = !!row.transfer_group;
+  const detail = [
+    showDate && formatDate(row.date),
+    transfer ? `${income ? 'into' : 'out of'} ${row.account_name}` : row.note && row.category_name,
+  ].filter(Boolean).join(' · ');
   return (
     <Pressable
       onPress={onPress}
@@ -370,12 +376,9 @@ export function TxnItem({ row, symbol, onPress, onLongPress }: {
         <Value numberOfLines={1}>
           {transfer ? (row.note || 'Transfer') : (row.note || row.category_name || 'Record')}
         </Value>
-        <Meta numberOfLines={1} style={{ color: c.subtleFg }}>
-          {formatDate(row.date)}
-          {transfer
-            ? ` · ${income ? 'into' : 'out of'} ${row.account_name}`
-            : (row.note && row.category_name ? ` · ${row.category_name}` : '')}
-        </Meta>
+        {detail !== '' && (
+          <Meta numberOfLines={1} style={{ color: c.subtleFg }}>{detail}</Meta>
+        )}
       </View>
       <Num style={{ color: transfer ? c.subtleFg : income ? c.success : c.fg }}>
         {income ? '+' : '−'}{formatMoney(row.amount_minor, symbol)}
