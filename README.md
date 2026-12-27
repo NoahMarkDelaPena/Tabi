@@ -198,6 +198,10 @@ The id of a made record is `rec:<rule>:<date>`, and the insert does nothing when
 that id is already there. Therefore a second launch adds nothing, a record you
 edited keeps your amount, and a record you deleted stays deleted.
 
+**Bills to come** on Home lists what the rules will still write before the month
+ends, one row per rule, soonest first. The total is the same number that Safe to
+spend holds back.
+
 ## Transfers
 
 Moving money between your own accounts is two records that share a

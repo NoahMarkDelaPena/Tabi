@@ -8,12 +8,12 @@ import {
 } from '@/lib/db';
 import { useQuery } from '@/lib/useQuery';
 import { Wordmark } from '@/lib/Logo';
-import { allowance, formatMoney, formatMonth, monthOf, shiftMonth, todayIso } from '@/lib/money';
+import { allowance, formatDate, formatMoney, formatMonth, monthOf, shiftMonth, todayIso } from '@/lib/money';
 import { billsDue } from '@/lib/recurring';
 import { NumberFlow } from '@/lib/NumberFlow';
 import { lift, radius, space, type, useColors } from '@/lib/theme';
 import {
-  Card, Divider, Empty, Enter, Foot, Label, Meta, MonthNav, Num, Progress,
+  Card, CategoryIcon, Divider, Empty, Enter, Foot, Label, Meta, MonthNav, Num, Progress,
   ScreenHeader, SectionTitle, SwipePages, TxnItem, useFabBottom, useTabSpace, Value,
 } from '@/lib/ui';
 
@@ -187,6 +187,41 @@ export default function Home() {
                   {budget.days_left} {budget.days_left === 1 ? 'day' : 'days'} to go
                 </Meta>
               </Foot>
+            </Card>
+          </Enter>
+        )}
+
+        {thisMonth && bills.length > 0 && (
+          <Enter delay={110}>
+            <SectionTitle
+              count={bills.length}
+              right={<Meta style={{ color: c.subtleFg }}>{formatMoney(due, symbol)}</Meta>}
+            >
+              Bills to come
+            </SectionTitle>
+            <Card style={{ paddingVertical: space.sm }}>
+              {bills.map(({ rule, dates, total_minor }, i) => (
+                <View key={rule.id}>
+                  {i > 0 && <Divider inset={52} />}
+                  <Pressable
+                    onPress={() => router.push('/rule')}
+                    style={({ pressed }) => ({
+                      flexDirection: 'row', alignItems: 'center', gap: space.md,
+                      paddingVertical: 11, opacity: pressed ? 0.55 : 1,
+                    })}
+                  >
+                    <CategoryIcon name={rule.icon} />
+                    <View style={{ flex: 1, gap: 1 }}>
+                      <Value numberOfLines={1}>{rule.note || rule.category_name || 'Bill'}</Value>
+                      <Meta style={{ color: c.subtleFg }}>
+                        {formatDate(dates[0])}
+                        {dates.length > 1 ? ` · first of ${dates.length}` : ''}
+                      </Meta>
+                    </View>
+                    <Num>{formatMoney(total_minor, symbol)}</Num>
+                  </Pressable>
+                </View>
+              ))}
             </Card>
           </Enter>
         )}
